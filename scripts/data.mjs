@@ -62,6 +62,12 @@ export function defaultAutomation(item = null) {
 }
 const field = (key, label, type = sbsI18n("swade-better-templates.UI.text_982d9e3eb9"), value = "", extra = {}) => ({key, label, type, default: value, ...extra});
 export const CATALOG = [
+  {type: "evasion", get label() { return sbsI18n("swade-better-templates.Evasion.Action"); }, icon: "fa-person-running", placementOnly: true, fields: [
+    field("trait", sbsI18n("swade-better-templates.Evasion.Trait"), "trait", "agility"),
+    field("modifier", sbsI18n("swade-better-templates.Evasion.Modifier"), "number", -2),
+    field("flags", sbsI18n("swade-better-templates.Evasion.Flags"), "flags"),
+    field("note", sbsI18n("swade-better-templates.Evasion.Note"), "textarea")
+  ]},
   {type: "addCover", label: "Add Cover", icon: "fa-shield-halved", fields: [field("level", "Cover", "select", "light", {options: [["light", "Light (−2)"], ["medium", "Medium (−4)"], ["heavy", "Heavy (−6)"], ["near-total", "Near Total (−8)"]]})]},
   {type: "addEffect", get label() { return sbsI18n("swade-better-templates.UI.AddEffect_86e0214437"); }, icon: "fa-person-rays", fields: [field("effectUuid", sbsI18n("swade-better-templates.UI.EffectUUID_8eb7fd794c"), sbsI18n("swade-better-templates.UI.uuid_75666699b7")), field("effects", sbsI18n("swade-better-templates.UI.Effects_358511c8c0"), sbsI18n("swade-better-templates.UI.effects_888ad3a8bb"), []), field("duration", sbsI18n("swade-better-templates.UI.Customeffectduration_9f2f033a5a"), sbsI18n("swade-better-templates.UI.effectDuration_f5ca757d02"), {enabled: false, amount: 5, unit: "rounds"}), field("removeOnExit", sbsI18n("swade-better-templates.UI.Removeonleaving_a27b931d93"), sbsI18n("swade-better-templates.UI.checkbox_6fe9eb8f46"), true)]},
   {type: "adjustDarkness", get label() { return sbsI18n("swade-better-templates.UI.AdjustDarknessLevel_026f752f58"); }, icon: "fa-moon", passive: true, fields: [field("mode", sbsI18n("swade-better-templates.UI.Mode_5e23ec6a30"), sbsI18n("swade-better-templates.UI.select_b1a36d25d9"), 0, {options: [[0, sbsI18n("swade-better-templates.UI.Override_43bc0f5fc0")], [1, sbsI18n("swade-better-templates.UI.Brighten_1f0fdb9a84")], [2, sbsI18n("swade-better-templates.UI.Darken_d540e5346b")]], numeric: true}), field("modifier", sbsI18n("swade-better-templates.UI.Darknesslevelmodifier_9dc9f6c16a"), sbsI18n("swade-better-templates.UI.number_12886f9d00"), 0.5, {min: 0, max: 1, fractional: true})]},
@@ -84,6 +90,12 @@ export const CATALOG = [
   {type: "chatMessage", get label() { return sbsI18n("swade-better-templates.UI.SendChatMessage_78605c4cd0"); }, icon: "fa-message", fields: [field("text", sbsI18n("swade-better-templates.UI.Message_2f77668a9d"), sbsI18n("swade-better-templates.UI.textarea_ee67f93d65")), field("rollMode", sbsI18n("swade-better-templates.UI.Visibility_7448611d5f"), sbsI18n("swade-better-templates.UI.rollMode_4cbf9eec52"), sbsI18n("swade-better-templates.UI.publicroll_147da79397"))]}
 ];
 export const CAST_CHANGES = [
+  {type: "modifyEvasion", get label() { return sbsI18n("swade-better-templates.Evasion.Modify"); }, icon: "fa-person-running", castOnly: true, passive: true, fields: [
+    field("modifier", sbsI18n("swade-better-templates.Evasion.AddModifier"), "number", "", {optional: true}),
+    field("trait", sbsI18n("swade-better-templates.Evasion.ReplaceTrait"), "trait"),
+    field("flags", sbsI18n("swade-better-templates.Evasion.AddFlags"), "flags"),
+    field("note", sbsI18n("swade-better-templates.Evasion.AddNote"), "textarea")
+  ]},
   {type: "changeTemplate", get label() { return sbsI18n("swade-better-templates.UI.ChangeTemplate_8fa9267602"); }, icon: "fa-shapes", castOnly: true, passive: true, fields: [
     field("replacements", sbsI18n("swade-better-templates.UI.Templatereplacements_4a8030f422"), sbsI18n("swade-better-templates.UI.shapeReplacements_51aebd6341"), Object.fromEntries(SHAPES.map(shape => [shape.key, ""]))),
     field("range", sbsI18n("swade-better-templates.UI.Maxplacementrange_4231d07e58"), sbsI18n("swade-better-templates.UI.number_12886f9d00"), "", {optional: true})
@@ -107,13 +119,15 @@ export const CAST_CHANGES = [
   {type: "addDamageDice", get label() { return sbsI18n("swade-better-templates.UI.AddDamageDice_73624e9689"); }, icon: "fa-dice", castOnly: true, passive: true, fields: [field("formula", sbsI18n("swade-better-templates.UI.Damageformulatoadd_33750a322d"), sbsI18n("swade-better-templates.UI.text_982d9e3eb9"), sbsI18n("swade-better-templates.UI.1d6_44868e6ec0"))]}
 ];
 export const CAST_CATALOG = [...CATALOG, ...CAST_CHANGES];
+const behaviorType = type => type === "evade" ? "evasion" : type === "modifyEvade" ? "modifyEvasion" : type;
 export function defaultBehavior(type) {
   const def = CAST_CATALOG.find(d => d.type === type);
   if (!def) throw new Error(sbsI18n("swade-better-templates.UI.Unknownbehavior_5640e8ab84", {p0: (type)}));
   const entry = {id: id(), type, enabled: true, collapsed: false, label: "", triggers: [[sbsI18n("swade-better-templates.UI.addEffect_48fe869136"), "restrict", "addCover"].includes(type) ? sbsI18n("swade-better-templates.UI.whileWithin_4b53ad3c98") : sbsI18n("swade-better-templates.UI.tokenEnter_e1e10c616f")], turnEndSource: "affected", turnStartSource: "affected", target: "all", requiredFlags: "", excludedFlags: "", system: Object.fromEntries(def.fields.map(f => [f.key, clone(f.default)]))};
+  if (def.placementOnly) entry.triggers = ["onPlace"];
   return entry;
 }
-export const BEHAVIOR_TARGETS = [["all", sbsI18n("swade-better-templates.UI.Alltokens_229c8c1441")], ["allies", sbsI18n("swade-better-templates.UI.Allies_177fd547e1")], ["enemies", sbsI18n("swade-better-templates.UI.Enemies_5ad26002ad")], ["placer", sbsI18n("swade-better-templates.UI.Placer_1cf7e782b5")]];
+export const BEHAVIOR_TARGETS = [["all", sbsI18n("swade-better-templates.UI.Alltokens_229c8c1441")], ["allies", sbsI18n("swade-better-templates.UI.Allies_177fd547e1")], ["enemies", sbsI18n("swade-better-templates.UI.Enemies_5ad26002ad")], ["hostiles", sbsI18n("swade-better-templates.Evasion.Hostiles")], ["placer", sbsI18n("swade-better-templates.UI.Placer_1cf7e782b5")]];
 const templateChangeFields = [
   field("shape", sbsI18n("swade-better-templates.UI.Templateshape_ad9fc79f41"), sbsI18n("swade-better-templates.UI.select_b1a36d25d9"), sbsI18n("swade-better-templates.UI.small_81db8ebbbb"), {options: SHAPES.map(shape => [shape.key, shape.label])}),
   field("size", sbsI18n("swade-better-templates.UI.Size_dd635eac3c"), sbsI18n("swade-better-templates.UI.number_12886f9d00"), 1),
@@ -153,7 +167,7 @@ function normalizeChanges(automation, raw, seen, includeRaised = false) {
   // An old list could have 100 cards, each splitting into up to four changes.
   const limit = 400;
   return raw.slice(0, limit).flatMap(change => {
-    const definition = CAST_CATALOG.find(def => def.type === change?.type);
+    const definition = CAST_CATALOG.find(def => def.type === behaviorType(change?.type));
     if (definition) {
       const entry = normalizeBehavior(change, definition);
       if (entry.type === "changeTemplate") {
@@ -217,7 +231,7 @@ function mergeDefaults(base, source) {
   return base;
 }
 function normalizeBehavior(source, definition) {
-  const entry = mergeDefaults(defaultBehavior(definition.type), source);
+  const entry = mergeDefaults(defaultBehavior(definition.type), {...source, type: definition.type});
   // Media configurations are native Foundry document data, not a fixed subset of fields.
   for (const f of definition.fields) {
     const value = source.system?.[f.key];
@@ -225,7 +239,7 @@ function normalizeBehavior(source, definition) {
     if ((f.optional && Number.isFinite(value)) || f.options?.some(([key]) => key === value)) entry.system[f.key] = value;
     else if (f.options && !f.options.some(([key]) => key === entry.system[f.key])) entry.system[f.key] = clone(f.default);
   }
-  entry.triggers = entry.triggers.filter(t => TRIGGERS.some(([key]) => key === t));
+  entry.triggers = definition.placementOnly ? ["onPlace"] : entry.triggers.filter(t => TRIGGERS.some(([key]) => key === t));
   entry.turnEndSource = entry.turnEndSource === "placer" ? "placer" : "affected";
   entry.turnStartSource = entry.turnStartSource === "placer" ? "placer" : "affected";
   entry.target = BEHAVIOR_TARGETS.some(([key]) => key === entry.target) ? entry.target : "all";
@@ -255,8 +269,8 @@ export function normalizeAutomation(raw, item = null) {
   const behaviors = Array.isArray(raw?.behaviors) ? raw.behaviors : [];
   const choiceChildren = new Set(behaviors.filter(b => b?.type === "choiceSet" && b.enabled && Array.isArray(b.system?.choices))
     .flatMap(b => b.system.choices.flatMap(choice => Array.isArray(choice?.behaviors) ? choice.behaviors : [])));
-  result.behaviors = behaviors.filter(b => CATALOG.some(d => d.type === b?.type)).slice(0, 100).map(b => {
-    const entry = normalizeBehavior(b, CATALOG.find(d => d.type === b.type));
+  result.behaviors = behaviors.filter(b => CATALOG.some(d => d.type === behaviorType(b?.type))).slice(0, 100).map(b => {
+    const entry = normalizeBehavior(b, CATALOG.find(d => d.type === behaviorType(b.type)));
     // Former choice-only actions need explicit enabling once the choice is removed.
     if (choiceChildren.has(entry.id)) entry.enabled = false;
     return entry;

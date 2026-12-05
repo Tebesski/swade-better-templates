@@ -112,6 +112,8 @@ jobs:
                 `# The files that will be included.` \
                 module.json                          \
                 README.md                            \
+                license.md                           \
+                assets/                              \
                 scripts/                             \
                 styles/                              \
                 templates/                           \

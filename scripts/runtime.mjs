@@ -1,12 +1,17 @@
 import {t as sbsI18n} from "./i18n.mjs";
+import {canUsePlacementCard} from "./chat-targets.mjs";
 import {MODULE_ID, EFFECTS_ID, BEHAVIOR_TYPE, CATALOG, clone, escapeHTML as E, splitList, normalizeName, movementTypes, normalizeAutomation, TIME_UNITS} from "./data.mjs";
-import {effectsAPI, flagsMatch, isPlacerActor, resolveEffects} from "./integrations.mjs";
-import {behaviorEventMatches, combatantScene} from "./turn-triggers.mjs";
+import {effectsAPI, isPlacerActor, resolveEffects} from "./integrations.mjs";
+import {behaviorEventMatches, combatantScene, combatIncludesScene} from "./turn-triggers.mjs";
 import {codeTrusted} from "./library.mjs";
 import {movementDestination} from "./geometry.mjs";
 import {expandTraitFormula, numericFormula, traitKey} from "./formulas.mjs";
 import {applyCastDamageOptions, registerDamageChat} from "./damage-chat.mjs";
 import {placementTokens, registerCoverHooks} from "./cover.mjs";
+import {handleDamageDialog, requestDamageDialog} from "./damage-dialog.mjs";
+import {targetMatches} from "./targets.mjs";
+import {registerEvasionHooks} from "./evasion.mjs";
+import {AREA_EFFECT_FLAG, registerProneDamage} from "./prone-damage.mjs";
 
 const queues = new Map();
 const actorQueues = new Map();
@@ -14,6 +19,9 @@ const movingTokens = new Map();
 const pendingEvents = new Map();
 const sharedBehaviors = new Set([sbsI18n("swade-better-templates.UI.rollDamage_fee911778b"), sbsI18n("swade-better-templates.UI.requestRoll_4d0c58c752"), "chatMessage"]);
 const passiveBehaviors = new Set(CATALOG.filter(entry => entry.passive).map(entry => entry.type));
+const placementOnlyBehaviors = new Set(CATALOG.filter(entry => entry.placementOnly).map(entry => entry.type));
+const effectFreeBehaviors = new Set([...passiveBehaviors, "rollDamage", "rollDice", "rollTrait",
+  ...placementOnlyBehaviors, "requestRoll", "chatMessage", "scrollingText", "move", "playSound", "removeEffect"]);
 const messageMode = mode => ({publicroll: "public", gmroll: "gm", blindroll: "blind", selfroll: "self"})[mode] ?? mode;
 export const isActiveGM = () => game.user.isGM && (!game.users.activeGM || game.users.activeGM.id === game.user.id);
 export const automationBehavior = region => region?.behaviors.find(b => b.type === BEHAVIOR_TYPE);
@@ -51,7 +59,7 @@ export function registerBehaviorModel() {
 export function buildBehaviorData(automation, {itemUuid = "", placerTokenUuid = "", ownerId = "", actor} = {}) {
   const enabled = automation.behaviors.filter(b => b.enabled);
   const data = [];
-  if (enabled.some(b => !passiveBehaviors.has(b.type))) {
+  if (enabled.some(b => !passiveBehaviors.has(b.type) && !placementOnlyBehaviors.has(b.type))) {
     data.push({name: sbsI18n("swade-better-templates.UI.BetterTemplatesAutomation_6531f32185"), type: BEHAVIOR_TYPE, system: {automation: clone(automation), itemUuid, placerTokenUuid, ownerId}});
   }
   for (const entry of enabled) {
@@ -74,7 +82,7 @@ export async function dispatchRegionEvent(region, event) {
   let relevant = false;
   let shared = false;
   for (const entry of automation.behaviors) {
-    if (!entry.enabled || passiveBehaviors.has(entry.type)) continue;
+    if (!entry.enabled || passiveBehaviors.has(entry.type) || placementSound(entry, event.name)) continue;
     const triggered = triggeredBy(entry, event.name);
     relevant ||= triggered || removesOnExit(entry, event.name);
     if (triggered && sharedBehaviors.has(entry.type)) {
@@ -110,9 +118,20 @@ async function queueEvent(region, token, event, forced, batch) {
   try { await next; } finally { if (queues.get(key) === next) queues.delete(key); }
 }
 function triggeredBy(entry, name) {
+  if (placementOnlyBehaviors.has(entry.type)) return false;
   return behaviorEventMatches(entry, name)
     || (name === "tokenEnter" || name === "sbtInitialInside") && entry.triggers.includes("whileWithin");
 }
+const placementSound = (entry, event) => entry.type === "playSound" && event === "onPlace";
+
+export async function playPlacementSounds(region, tokens, actor, placer) {
+  const entries = runtimeAutomation(region)?.behaviors ?? [];
+  await Promise.allSettled(entries.filter(entry => entry.enabled && placementSound(entry, "onPlace") && triggeredBy(entry, "onPlace")
+    && (entry.target === "all" && !entry.requiredFlags?.length && !entry.excludedFlags?.length
+      || tokens.some(token => targetMatches(entry, token, placer))))
+    .map(async entry => playRegionSound(region, entry, actor)));
+}
+
 function removesOnExit(entry, name) {
   return name === "tokenExit" && (entry.type === "addCover" || entry.type === "restrict" || entry.type === "addEffect" && entry.system.removeOnExit);
 }
@@ -121,9 +140,9 @@ async function processEvent(region, token, event, forced, batch) {
   const automation = runtimeAutomation(region);
   if (!automation?.enabled) return;
   for (const entry of automation.behaviors) {
-    if (!entry.enabled || passiveBehaviors.has(entry.type)) continue;
+    if (!entry.enabled || passiveBehaviors.has(entry.type) || placementSound(entry, event.name)) continue;
     try {
-      if (removesOnExit(entry, event.name)) await removeManagedEffects(region, token.actor, entry.id, token.id);
+      if (removesOnExit(entry, event.name)) await removeManagedEffects(region, token.actor, entry.id, token.id, entry);
       if (!triggeredBy(entry, event.name) || forced && entry.type === "move") continue;
       const shared = batch && sharedBehaviors.has(entry.type);
       if (shared && batch.runs.has(entry.id)) { await batch.runs.get(entry.id).catch(() => {}); continue; }
@@ -141,14 +160,6 @@ async function processEvent(region, token, event, forced, batch) {
 function regionPlacer(region) {
   const model = automationBehavior(region)?.system;
   return model?.placerTokenUuid ? foundry.utils.fromUuidSync(model.placerTokenUuid) : null;
-}
-function targetMatches(entry, token, placer) {
-  if (!flagsMatch(token, entry.requiredFlags, entry.excludedFlags, placer)) return false;
-  if (entry.target === "placer") return placer?.uuid === token.uuid;
-  if (entry.target === "all") return true;
-  const sourceDisposition = placer?.disposition ?? 1;
-  const ally = sourceDisposition === token.disposition;
-  return entry.target === "allies" ? ally : !ally;
 }
 async function effectData(entry) {
   const effects = clone(entry.system.effects ?? []);
@@ -172,7 +183,7 @@ async function applyManagedEffects(region, token, entry, sources, sourceActor) {
   return mutateEffects(actor, async () => {
     if (!region.parent.regions.has(region.id)) return;
     if (actor.effects.some(effect => effect.active && effect.getFlag(MODULE_ID, "regionUuid") === region.uuid && effect.getFlag(MODULE_ID, "behaviorId") === entry.id)) return;
-    const combat = game.combats.find(c => c.scene?.id === region.parent.id && c.started) ?? null;
+    const combat = game.combats.find(c => c.started && combatIncludesScene(c, region.parent.id)) ?? null;
     const data = sources.map(effect => {
       const source = clone(effect);
       for (const key of ["_id", "_stats", "folder", "sort"]) delete source[key];
@@ -187,6 +198,11 @@ async function applyManagedEffects(region, token, entry, sources, sourceActor) {
         source.duration = {value: numericFormula(amount, sourceActor, {min: 1}), units, expiry: null, expired: false};
       }
       source.flags ??= {};
+      if (entry.system.duration?.enabled) {
+        // Better Effects defaults ordinary seconds-based effects to rounds.
+        // This duration was explicitly selected in the template builder.
+        source.flags["swade-better-powers"] = {...source.flags["swade-better-powers"], preserveDurationUnits: true};
+      }
       source.flags[MODULE_ID] = {...source.flags[MODULE_ID], regionUuid: region.uuid, behaviorId: entry.id, tokenUuid: token.uuid, effectReference: entry.system.effectUuid ?? ""};
       if (entry.system.duration?.enabled && !entry.system.removeOnExit) source.flags[MODULE_ID].persistAfterRegion = true;
       if (entry.system.effectUuid && !entry.system.effectUuid.startsWith("status:")) source.flags[EFFECTS_ID] = {...source.flags[EFFECTS_ID], templateUuid: entry.system.effectUuid};
@@ -198,13 +214,18 @@ async function applyManagedEffects(region, token, entry, sources, sourceActor) {
     }
   });
 }
-export async function removeManagedEffects(region, actor, behaviorId = null, leavingTokenId = null) {
+export async function removeManagedEffects(region, actor, behaviorId = null, leavingTokenId = null, entry = null) {
   const matches = effect => effect.getFlag(MODULE_ID, "regionUuid") === region.uuid
     && (behaviorId ? effect.getFlag(MODULE_ID, "behaviorId") === behaviorId : !effect.getFlag(MODULE_ID, "persistAfterRegion"));
   if (!actorQueues.has(actor.uuid) && !actor.effects.some(matches)) return;
   return mutateEffects(actor, async () => {
     // A linked actor remains affected while another of its tokens stays in the region.
-    if (leavingTokenId && [...region.tokens].some(t => t.id !== leavingTokenId && t.actor?.uuid === actor.uuid)) return;
+    if (leavingTokenId) {
+      const placer = entry ? regionPlacer(region) : null;
+      for (const token of region.tokens) {
+        if (token.id !== leavingTokenId && token.actor?.uuid === actor.uuid && (!entry || targetMatches(entry, token, placer))) return;
+      }
+    }
     const ids = actor.effects.filter(matches).map(e => e.id);
     if (ids.length) await actor.deleteEmbeddedDocuments("ActiveEffect", ids);
   });
@@ -219,6 +240,12 @@ function effectActors() {
   return actors.values();
 }
 export async function cleanupRegionEffects(region) {
+  const placed = region.getFlag(MODULE_ID, "managed")?.resolvedAutomation;
+  const current = automationBehavior(region)?.system.automation;
+  // Damage and passive templates need no actor scan. Check both snapshots in
+  // case a placed behavior was replaced or removed after applying an effect.
+  if (placed?.behaviors?.every(entry => effectFreeBehaviors.has(entry.type))
+    && (!current || current.behaviors?.every(entry => effectFreeBehaviors.has(entry.type)))) return;
   const removals = Array.from(effectActors(), actor => removeManagedEffects(region, actor));
   await Promise.all(removals);
 }
@@ -255,6 +282,13 @@ async function sendVisual(region, payload) {
   }));
   for (const result of results) if (result.status === "rejected") console.warn(`${MODULE_ID} | Visual delivery failed`, result.reason);
 }
+
+function playRegionSound(region, entry, actor) {
+  const {path, volume, loop} = entry.system;
+  if (!path) return;
+  return sendVisual(region, {kind: "sound", entryId: entry.id, path,
+    volume: numericFormula(volume, actor, {min: 0, max: 1, roundDown: false}), loop});
+}
 function recipientFor(token, requested = sbsI18n("swade-better-templates.UI.owner_4c1029697e")) {
   if (requested === "gm") return game.user;
   return game.users.find(u => u.active && !u.isGM && token.actor.testUserPermission(u, "OWNER")) ?? game.user;
@@ -268,11 +302,10 @@ export async function executeBehavior(entry, context) {
   const {region, token, event} = context, actor = token.actor, s = entry.system;
   const model = automationBehavior(region)?.system;
   if (!model || !region.parent.regions.has(region.id)) return;
-  const item = await fromUuid(model.itemUuid).catch(() => null);
   const placerUuid = model.placerTokenUuid;
-  const placer = placerUuid ? await fromUuid(placerUuid).catch(() => null) : null;
+  const [item, placer] = await Promise.all([model.itemUuid, placerUuid].map(uuid => uuid ? fromUuid(uuid).catch(() => null) : null));
   if (!region.parent.regions.has(region.id)) return;
-  const sourceActor = item?.actor ?? placer?.actor ?? actor;
+  const sourceActor = region.getFlag(MODULE_ID, "managed")?.activatedPower ? placer?.actor ?? actor : item?.actor ?? placer?.actor ?? actor;
   if (entry.type === "addEffect") return applyManagedEffects(region, token, entry, await effectData(entry), sourceActor);
   if (entry.type === "removeEffect") {
     const reference = s.effect, status = reference.startsWith("status:") ? reference.slice(7) : reference;
@@ -310,12 +343,18 @@ export async function executeBehavior(entry, context) {
     const roll = new RollClass(formula, {...sourceActor.getRollData(), actor: actor.getRollData(), placer: sourceActor.getRollData(), item: item?.getRollData?.() ?? {}});
     if (rollRestricted(sourceActor, null, {item, effectFlags: splitList(s.flags)}, entry.type === "rollDamage" ? "damage" : "dice")) return;
     const flags = {[MODULE_ID]: {regionUuid: region.uuid, targetTokenUuid: token.uuid, targetTokenUuids: targetUuids, behaviorId: entry.id}};
+    const api = effectsAPI();
+    const card = event.name === "onPlace" && game.messages.get(region.getFlag(MODULE_ID, "chatMessageId"));
+    const owner = game.users.get(model.ownerId);
+    // Keeping a private damage rule on a public cast card would expose its result.
+    const inline = !!(api?.saveTemplateDamage && card?.isContentVisible && canUsePlacementCard(card, owner, item, sourceActor)
+      && messageMode(s.rollMode) === "public");
     if (entry.type === "rollDamage") {
       if (entry.damageAdjustments?.length) flags[MODULE_ID].damageAdjustments = entry.damageAdjustments;
-      if (canvas.ready && canvas.scene.id === region.parent.id) canvas.tokens.setTargets(targets.map(target => target.id));
       roll.ap = numericFormula(s.ap, sourceActor, {min: 0});
       roll.isHeavyWeapon = s.isHeavyWeapon === true;
-      effectsAPI()?.tagRoll(roll, splitList(s.flags), {actor: sourceActor, item, token: placer, targetUuids});
+      api?.tagRoll(roll, splitList([AREA_EFFECT_FLAG, ...splitList(s.flags)]), {actor: sourceActor, item, token: placer, targetUuids,
+        deferDamage: inline, inlineDamage: inline});
       const damageContext = roll.options[EFFECTS_ID];
       if (damageContext) {
         damageContext.targetUuids = targetUuids;
@@ -325,12 +364,21 @@ export async function executeBehavior(entry, context) {
       flags.swade = {ap: roll.ap, targets: targets.map(target => ({name: target.name, uuid: target.uuid}))};
     }
     else if (effectsAPI()) flags[EFFECTS_ID] = {context: {version: 1, hasRoll: true, rollType: "dice", roll: splitList(s.flags), actorUuid: sourceActor.uuid, tokenUuid: placer?.uuid ?? token.uuid, itemUuid: item?.uuid ?? null}};
+    if (entry.type === "rollDamage") {
+      return requestDamageDialog({regionUuid: region.uuid, actorUuid: sourceActor.uuid,
+        itemUuid: item?.uuid, tokenUuid: (placer ?? token).uuid,
+        targetUuids, roll: roll.toJSON(), flags, messageMode: messageMode(s.rollMode),
+        flavor: E(s.flavor || `${region.name} → ${targets.map(target => target.name).join(", ")}`),
+        title: `${region.name} ${game.i18n.localize("SWADE.Dmg")}`,
+        inlineMessageId: inline ? card.id : null,
+        inlineLabel: s.flavor || `${region.name} · ${game.i18n.localize("SWADE.Dmg")}`}, owner);
+    }
     await roll.evaluate();
     return roll.toMessage({speaker: ChatMessage.getSpeaker({actor: sourceActor, token: placer ?? token}), flavor: E(s.flavor || `${region.name} → ${targets.map(target => target.name).join(", ")}`), flags}, {messageMode: messageMode(s.rollMode)});
   }
   if (entry.type === "rollTrait") return interactive("trait", entry, context);
   if (entry.type === "scrollingText") return sendVisual(region, {kind: "scroll", tokenUuid: token.uuid, text: s.text, color: s.color, duration: numericFormula(s.duration, sourceActor, {min: 100})});
-  if (entry.type === "playSound") return sendVisual(region, {kind: "sound", entryId: entry.id, path: s.path, volume: numericFormula(s.volume, sourceActor, {min: 0, max: 1, roundDown: false}), loop: s.loop});
+  if (entry.type === "playSound") return playRegionSound(region, entry, sourceActor);
   if (entry.type === "executeMacro" || entry.type === "executeScript") {
     if (!await codeTrusted(entry)) throw new Error(sbsI18n("swade-better-templates.UI.AGMmustsavethisscript_cd45e84a41"));
     if (entry.type === "executeMacro") { const macro = await fromUuid(s.macroUuid); if (!macro || macro.documentName !== "Macro") throw new Error(sbsI18n("swade-better-templates.UI.Macronotfound_27465943e4")); return macro.execute({token: token.object ?? token, actor, region, item, event, choice: context.choice}); }
@@ -368,7 +416,7 @@ export async function handleInteractive(data, {user: sender}) {
   const model = automationBehavior(region).system;
   const item = await fromUuid(model.itemUuid).catch(() => null);
   const placer = model.placerTokenUuid ? await fromUuid(model.placerTokenUuid).catch(() => null) : null;
-  const sourceActor = item?.actor ?? placer?.actor ?? actor;
+  const sourceActor = region.getFlag(MODULE_ID, "managed")?.activatedPower ? placer?.actor ?? actor : item?.actor ?? placer?.actor ?? actor;
   const tn = numericFormula(s.tn, sourceActor, {min: 1});
   const options = {suppressChat: !s.prompt, effectFlags: splitList(s.flags), additionalMods: [{label: region.name, value: numericFormula(s.modifier, sourceActor)}], flavour: `${region.name} · TN ${tn}`};
   let roll = attr ? await actor.rollAttribute(attr, options) : skill ? await actor.rollSkill(skill.id, options) : await actor.makeUnskilledAttempt(options);
@@ -378,9 +426,18 @@ export async function handleInteractive(data, {user: sender}) {
   return Number.isFinite(total) ? {total, success: total >= tn, raises: Math.max(0, Math.floor((total - tn) / 4))} : null;
 }
 const sounds = new Map();
+function stopSounds(prefix = "") {
+  const stopping = [];
+  for (const [key, playback] of sounds) {
+    if (!key.startsWith(prefix)) continue;
+    sounds.delete(key);
+    if (playback.sound) stopping.push(playback.sound.stop());
+  }
+  return Promise.allSettled(stopping);
+}
 export async function handleVisual(data, {user: sender}) {
   if (!sender?.isGM) return;
-  if (data.kind === "stop") { for (const [key, sound] of sounds) if (key.startsWith(`${data.regionUuid}:`)) { await sound.stop(); sounds.delete(key); } return; }
+  if (data.kind === "stop") return stopSounds(`${data.regionUuid}:`);
   if (canvas.scene?.id !== data.sceneId) return;
   if (data.kind === "scroll") {
     const token = await fromUuid(data.tokenUuid);
@@ -389,7 +446,21 @@ export async function handleVisual(data, {user: sender}) {
       catch (error) { if (canvas.ready && canvas.scene?.id === data.sceneId) throw error; }
     }
   }
-  if (data.kind === "sound" && data.path) { const key = `${data.regionUuid}:${data.entryId}`; await sounds.get(key)?.stop(); const sound = await foundry.audio.AudioHelper.play({src: data.path, volume: data.volume, loop: data.loop}, false); if (data.loop) sounds.set(key, sound); }
+  if (data.kind === "sound" && data.path) {
+    const key = `${data.regionUuid}:${data.entryId}`;
+    const previous = sounds.get(key);
+    const playback = {};
+    sounds.set(key, playback);
+    try {
+      await previous?.sound?.stop();
+      if (sounds.get(key) !== playback) return;
+      const sound = await foundry.audio.AudioHelper.play({src: data.path, volume: data.volume, loop: data.loop}, false);
+      if (sounds.get(key) !== playback) await sound?.stop();
+      else if (data.loop) playback.sound = sound;
+    } finally {
+      if (sounds.get(key) === playback && !playback.sound) sounds.delete(key);
+    }
+  }
 }
 export const stopRegionSounds = region => {
   const behaviors = runtimeAutomation(region)?.behaviors ?? region.getFlag(MODULE_ID, "managed")?.resolvedAutomation?.behaviors ?? [];
@@ -424,7 +495,10 @@ function rollRestricted(actor, trait, options, kind = sbsI18n("swade-better-temp
 export function registerRuntimeHooks() {
   registerDamageChat();
   registerCoverHooks();
+  registerEvasionHooks();
+  registerProneDamage();
   CONFIG.queries[`${MODULE_ID}.interactive`] = handleInteractive;
+  CONFIG.queries[`${MODULE_ID}.damageDialog`] = handleDamageDialog;
   CONFIG.queries[`${MODULE_ID}.visual`] = handleVisual;
   const restrictTrait = (actor, trait, _roll, _modifiers, options = {}) => {
     if (rollRestricted(actor, trait, options)) return false;
@@ -456,5 +530,5 @@ export function registerRuntimeHooks() {
       return original.call(this, applyCastDamageOptions(this, options));
     };
   });
-  Hooks.on("canvasTearDown", () => { for (const sound of sounds.values()) sound.stop(); sounds.clear(); });
+  Hooks.on("canvasTearDown", () => stopSounds());
 }

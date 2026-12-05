@@ -10,6 +10,7 @@ const browser = await chromium.launch({headless: true, executablePath: process.e
 const errors = [];
 let gm, player;
 const pass = message => console.log(`PASS ${message}`);
+const confirmDamage = page => page.locator('.roll-dialog button[type="submit"]:not([name="extra"])').click();
 async function join(name) {
   const page = await browser.newPage({viewport: {width: 1440, height: 1100}});
   page.setDefaultTimeout(10000);
@@ -57,7 +58,7 @@ try {
   }, {prefix, moduleId});
   await gm.waitForFunction(() => canvas.ready && canvas.scene.id === q.scenes[0].id && canvas.tokens.placeables.length === 2);
   await gm.locator('a[data-tab="properties"]').click();
-  await gm.locator(`input[name="flags.${moduleId}.templates.medium"]`).check();
+  await gm.locator(`input[name="flags.${moduleId}.templates.medium"]`).click();
   await gm.waitForFunction(() => q.gear.getFlag("swade-better-templates", "templates")?.medium);
   await gm.evaluate(() => q.token.object.control({releaseOthers: true}));
   await gm.locator(".sbt-open-builder").click();
@@ -248,6 +249,7 @@ try {
     a.behaviors.find(b => b.type === "chatMessage").system.text = `${q.prefix} Chat`;
     await q.makeRegion("rolls", a);
   });
+  await confirmDamage(gm);
   await gm.waitForFunction(() => game.messages.some(m => m.content.includes(`${q.prefix} Chat`)));
   assert.deepEqual(await gm.evaluate(() => game.messages.filter(m => m.flavor.includes(q.prefix)).flatMap(m => m.rolls.map(r => r.constructor.name)).sort()), ["DamageRoll", "Roll", "TraitRoll"]);
   assert.ok(await gm.evaluate(() => game.messages.find(m => m.getFlag("swade-better-templates", "regionUuid") === q.rolls.uuid && m.rolls[0]?.constructor.name === "DamageRoll").getFlag("swade-better-effects", "context").roll.includes("cold")));
@@ -294,7 +296,8 @@ try {
     [globalThis.playerRegion] = await canvas.scene.createEmbeddedDocuments("Region", [{name: `${prefix} Player Region`, shapes: [{type: "circle", x: 450, y: 450, radius: 100}], levels: [canvas.level.id], flags: {swade: {origin: item.uuid, preset: "sbt"}}}]);
   }, prefix);
   await player.waitForFunction(() => playerRegion.behaviors.size > 0);
-  await gm.evaluate(() => q.api.dispatchRegionEvent(q.rolls, {name: "onPlace", data: {token: q.token}}));
+  await gm.evaluate(() => { void q.api.dispatchRegionEvent(q.rolls, {name: "onPlace", data: {token: q.token}}); });
+  await confirmDamage(gm);
   await gm.waitForFunction(name => game.messages.some(m => m.author?.name === name && m.rolls[0]?.constructor.name === "TraitRoll"), playerName);
   assert.ok(await gm.evaluate(name => game.messages.some(m => m.author?.name === name && m.rolls[0]?.constructor.name === "TraitRoll"), playerName));
   pass("player region placement and GM handoff; trait rolls routed to the player owner");
@@ -312,6 +315,7 @@ try {
     a.behaviors[3].system.script = "await region.setFlag('swade-better-templates', 'testScript', actor.name);";
     await q.api.trustAutomation(a); await q.makeRegion("shared", a);
   });
+  await confirmDamage(gm);
   await readyRegion("shared");
   const shared = await gm.evaluate(() => {
     const requests = game.messages.filter(m => m.getFlag("swade-better-effects", "rollRequest")?.flags.includes(q.requestFlag));

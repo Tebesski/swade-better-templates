@@ -1,5 +1,5 @@
 import {MODULE_ID, BEHAVIOR_TYPE} from "./data.mjs";
-import {flagsMatch} from "./integrations.mjs";
+import {targetMatches} from "./targets.mjs";
 
 export const COVER_LEVELS = Object.freeze({light: {label: "Light", penalty: -2}, medium: {label: "Medium", penalty: -4},
   heavy: {label: "Heavy", penalty: -6}, "near-total": {label: "Near Total", penalty: -8}});
@@ -37,10 +37,7 @@ export function tokenCoverZones(token, actor) {
       const placer = behavior.system.placerTokenUuid ? foundry.utils.fromUuidSync(behavior.system.placerTokenUuid) : null;
       for (const entry of behavior.system.automation.behaviors) {
         if (!entry.enabled || entry.type !== "addCover" || !COVER_LEVELS[entry.system.level]) continue;
-        if (entry.target === "placer" && placer?.uuid !== token.uuid) continue;
-        const ally = (placer?.disposition ?? 1) === token.disposition;
-        if (entry.target === "allies" && !ally || entry.target === "enemies" && ally) continue;
-        if (!flagsMatch(token, entry.requiredFlags, entry.excludedFlags, placer, actor)) continue;
+        if (!targetMatches(entry, token, placer, actor)) continue;
         zones.push({regionUuid: region.uuid, level: entry.system.level});
       }
     }
@@ -113,5 +110,12 @@ export function placementTokens(region) {
 export async function selectPlacementTokens(region, user, tokenIds = placementTokens(region).map(token => token.id)) {
   if (user.id === game.user.id) {
     if (canvas.scene?.id === region.parent.id) canvas.tokens.setTargets(tokenIds);
-  } else if (user.active) await user.query(`${MODULE_ID}.placementTargets`, {sceneId: region.parent.id, tokenIds});
+  } else if (user.active) {
+    try {
+      await user.query(`${MODULE_ID}.placementTargets`, {sceneId: region.parent.id, tokenIds}, {timeout: 5000});
+    } catch (error) {
+      // A disconnected client cannot select targets, but the region can still resolve.
+      console.warn(`${MODULE_ID} | Could not select placement targets`, error);
+    }
+  }
 }

@@ -3,6 +3,7 @@ import {MODULE_ID, SHAPES, readCastAutomation} from "./data.mjs";
 import {numericFormula} from "./formulas.mjs";
 import {distanceInInches, tokenCenter} from "./geometry.mjs";
 import {chooseCastOptions, hasCastOptions, resolveCastOptions, templateShapeData} from "./variants.mjs";
+import {matchesActivatedPower} from "./chat-targets.mjs";
 
 export function templateAppearance(automation, shapes) {
   return {
@@ -24,6 +25,12 @@ export function registerPlacementPreview(sourceToken) {
     if (!data?.flags?.swade?.preset && !data?.flags?.swade?.origin) return original.call(this, data, options);
     const origin = data.flags.swade.origin;
     const item = origin ? await fromUuid(origin).catch(() => null) : null;
+    const tokenId = data.flags[MODULE_ID]?.placement?.tokenId;
+    const source = canvas.scene?.tokens.get(tokenId);
+    const card = game.messages.get(data.flags[MODULE_ID]?.chatMessageId);
+    const activated = matchesActivatedPower(card, game.user, item, source?.actor, source);
+    const placedBy = source?.actor && source.testUserPermission(game.user, "OWNER") && (activated || !item?.actor || item.actor.uuid === source.actor.uuid)
+      ? source : null;
     let automation = item ? readCastAutomation(item) : null;
     if (automation && !item.getFlag(MODULE_ID, "automation") && !hasCastOptions(automation)) automation = null;
     const preset = SHAPES.find(shape => shape.preset === data.flags.swade.preset);
@@ -40,7 +47,7 @@ export function registerPlacementPreview(sourceToken) {
       const selected = castChoices && !chooseCastShape ? {...castChoices, baseShape: preset.key}
         : await chooseCastOptions(automation, automation.label || item.name, preset.key, {chooseShape: chooseCastShape, castContext, item});
       if (!selected || !canvas.ready || canvas.scene !== scene) return null;
-      const actor = item.actor ?? sourceToken(item, scene)?.actor;
+      const actor = activated ? placedBy?.actor : item.actor ?? placedBy?.actor ?? sourceToken(item, scene)?.actor;
       let cast;
       try { cast = resolveCastOptions(automation, selected, {item, actor}); }
       catch (error) { ui.notifications.warn(error.message); return null; }
@@ -57,14 +64,14 @@ export function registerPlacementPreview(sourceToken) {
     const preview = {...data, ...templateAppearance(automation, data.shapes)};
     if (!automation?.enabled || !automation.placementRange.enabled) return original.call(this, preview, options);
 
-    const token = sourceToken(item, canvas.scene);
+    const token = placedBy ?? sourceToken(item, canvas.scene);
     if (!token) {
       ui.notifications.warn(sbsI18n("swade-better-templates.UI.Selecttheplacingtokentomeasure_7cb95c5eec"));
       return null;
     }
     preview.flags = {...preview.flags, [MODULE_ID]: {...preview.flags[MODULE_ID], placement: {tokenId: token.id}}};
     let max;
-    try { max = numericFormula(automation.placementRange.max, item.actor ?? token.actor, {min: 0}); }
+    try { max = numericFormula(automation.placementRange.max, activated ? token.actor : item.actor ?? token.actor, {min: 0}); }
     catch (error) { ui.notifications.warn(error.message); return null; }
     const start = tokenCenter(token);
     const distance = point => distanceInInches(start, point, token.parent.grid);

@@ -6,7 +6,7 @@ export function traitKey(name) {
 
 const reference = /@([\p{L}\p{N}_]+(?:[-.][\p{L}\p{N}_]+)*)/gu;
 
-export function expandTraitFormula(formula, actor, {validate = false, roll = false, preserveUnknown = false} = {}) {
+function actorTraits(actor) {
   const traits = new Map();
   for (const [key, attribute] of Object.entries(actor?.system?.attributes ?? {})) traits.set(key, attribute.die);
   for (const skill of actor?.items ?? []) {
@@ -15,10 +15,16 @@ export function expandTraitFormula(formula, actor, {validate = false, roll = fal
       if (key && !traits.has(key)) traits.set(key, skill.system.die);
     }
   }
+  return traits;
+}
+
+export function expandTraitFormula(formula, actor, {validate = false, roll = false, preserveUnknown = false} = {}) {
+  let traits;
   let modifier = 0;
   const expression = String(formula).replace(reference, (match, key) => {
     if (roll && key.includes(".")) return match;
     if (validate) return "4";
+    traits ??= actorTraits(actor);
     let die = traits.get(key.toLowerCase());
     let subtraction = "";
     // A trailing -number is subtraction when the full slug isn't a trait name.

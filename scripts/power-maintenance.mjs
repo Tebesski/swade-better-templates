@@ -32,6 +32,7 @@ export function refreshedTemplateTiming(managed, now, combat) {
 }
 
 export function registerPowerMaintenance({isActiveGM, deleteRegion}) {
+  if (!game.modules.get(POWERS)?.active) return;
   const regionsFor = effect => game.scenes.contents.flatMap(scene => scene.regions.filter(region => region.getFlag(MODULE_ID, "managed")?.powerTimerUuid === effect.uuid));
   Hooks.on("updateActiveEffect", (effect, changes) => {
     if (!isActiveGM() || !effect.getFlag(POWERS, "timedPower")) return;
@@ -54,7 +55,7 @@ export function registerPowerMaintenance({isActiveGM, deleteRegion}) {
 
 export async function restorePowerTimerLink(region, item) {
   const managed = region.getFlag(MODULE_ID, "managed");
-  if (!managed || managed.powerTimerUuid || !item) return;
+  if (!managed || managed.activatedPower || managed.powerTimerUuid || !item) return;
   const uuid = linkedPowerTimer(item, region);
   if (!uuid) return;
   const timer = foundry.utils.fromUuidSync(uuid);

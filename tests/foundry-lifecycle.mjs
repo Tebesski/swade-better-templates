@@ -131,7 +131,7 @@ try {
     return life.ringCard.id;
   });
   const powerCard = gm.locator(`.chat-log [data-message-id="${chatId}"]:not(#chat-notifications .chat-message)`);
-  assert.equal(await powerCard.locator(".sbt-ring-buttons button").textContent(), "S Ring");
+  assert.equal(await powerCard.locator('.template-controls button[data-template="sbt-small-ring"]').textContent(), "S Ring");
   assert.equal(await powerCard.getByRole("button", {name: "Better Templates", exact: true}).count(), 0);
   console.log("PASS power cards offer the named ring without the extra Better Templates button");
   if (await gm.evaluate(() => game.modules.get("swade-hud")?.active)) {
@@ -277,6 +277,7 @@ try {
     ], {animate: false});
     await Promise.all([life.token.movement.finished, life.secondToken.movement.finished]);
   });
+  await gm.locator('.roll-dialog button[type="submit"]:not([name="extra"])').click();
   await gm.waitForFunction(() => game.messages.some(message => message.getFlag("swade-better-templates", "regionUuid") === life.groupEntry.uuid));
   assert.deepEqual(await gm.evaluate(() => game.messages
     .filter(message => message.getFlag("swade-better-templates", "regionUuid") === life.groupEntry.uuid)
@@ -382,13 +383,17 @@ try {
       && modifiers[0].options[1]?.changes[0]?.system.formula === "1d6+1d6x"
       && modifiers[1].options[0].changes[1]?.system.expiration === "placement";
   });
-  assert.deepEqual(await gm.evaluate(() => life.castPower.getFlag("swade-better-powers", "powerModifiers")[0].options.map(option => [option.label, option.cost])), [["Base", 0], ["Extra die", 2]]);
+  const powersActive = await gm.evaluate(() => game.modules.get("swade-better-powers")?.active === true);
+  if (powersActive) {
+    assert.deepEqual(await gm.evaluate(() => life.castPower.getFlag("swade-better-powers", "powerModifiers")[0].options.map(option => [option.label, option.cost])),
+      [["Base", 0], ["Extra die", 2]]);
+  }
   await gm.evaluate(() => [...foundry.applications.instances.values()].find(app => app.item === life.castPower)?.close({force: true}));
   await gm.evaluate(() => { life.combinedPicker = life.api.placeTemplate(life.castPower); });
   await gm.locator('.sbt-cast-options [name="baseShape"]').waitFor();
   await gm.locator(".dialog").filter({has: gm.locator(".sbt-cast-options")}).getByRole("button", {name: "Cancel", exact: true}).click();
   assert.equal(await gm.evaluate(() => life.combinedPicker), null);
-  console.log("PASS builder saves full raised behaviors and separate priced modifier options, synced to Better Powers");
+  console.log(`PASS builder saves full raised behaviors and separate priced modifier options${powersActive ? ", synced to Better Powers" : ""}`);
 
   const playerName = `${prefix} Player`;
   await gm.evaluate(async name => {
@@ -455,6 +460,7 @@ try {
   await placeChoice();
   await player.waitForFunction(() => canvas.regions._placementContext);
   await placeAt(650, 550);
+  await player.locator('.roll-dialog button[type="submit"]:not([name="extra"])').click();
   await gm.waitForFunction(() => life.scene.regions.some(region => region.getFlag("swade", "origin") === life.castPower.uuid
     && region.getFlag("swade-better-templates", "managed")?.initialized));
   assert.deepEqual(await gm.evaluate(async () => {
@@ -489,17 +495,20 @@ try {
     return [radius, outerWidth];
   }), [200, 100]);
   await placeAt(450, 450);
+  await player.locator('.roll-dialog button[type="submit"]:not([name="extra"])').click();
   await gm.waitForFunction(() => game.messages.some(message => message.content.includes(`${life.prefix} Raised only`)));
-  const placedId = await gm.evaluate(() => game.messages.findLast(message => message.content.includes(`${life.prefix} Raised only`)).getFlag("swade-better-templates", "regionUuid").split(".").at(-1));
+  const placedId = await gm.evaluate(() => game.messages.contents.findLast(message => message.content.includes(`${life.prefix} Raised only`))
+    .getFlag("swade-better-templates", "regionUuid").split(".").at(-1));
   assert.ok(placedId);
   await gm.waitForFunction(id => !life.scene.regions.has(id) && game.messages.some(message => message.content.includes(`${life.prefix} Raised only`)), placedId);
-  assert.deepEqual(await gm.evaluate(id => {
-    const damage = game.messages.find(message => message.getFlag("swade-better-templates", "regionUuid")?.endsWith(id) && message.rolls.length);
-    const flags = damage.getFlag("swade-better-effects", "context").roll;
-    const {formula, total} = damage.rolls[0];
-    return [total >= 13, damage.getFlag("swade", "targets").map(target => target.uuid), ["cold", "fire"].every(flag => flags.includes(flag)),
+  assert.deepEqual(await gm.evaluate(chatId => {
+    const records = Object.values(game.messages.get(chatId).getFlag("swade-better-effects", "templateDamage") ?? {});
+    if (records.length !== 1) throw new Error(`Expected one inline damage result, got ${records.length}`);
+    const {roll, context} = records[0];
+    const {formula, total} = roll;
+    return [total >= 13, context.targetUuids, ["cold", "fire"].every(flag => context.roll.includes(flag)),
       ["2d8", "1d6", "1d6x", "1d4"].every(term => formula.includes(term))];
-  }, placedId), [true, [await gm.evaluate(() => life.token.uuid)], true, true]);
+  }, chatCastId), [true, [await gm.evaluate(() => life.token.uuid)], true, true]);
   console.log("PASS player casts Normal and places the mapped ring from the Raised 2 card, rolling the mixed dice formula once");
 
   await gm.evaluate(async () => {

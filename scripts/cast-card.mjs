@@ -1,6 +1,6 @@
 import {t as sbsI18n} from "./i18n.mjs";
 import {MODULE_ID, readCastAutomation, shapeButtonLabel, shapeTitle} from "./data.mjs";
-import {castDefaults, chooseCastOptions, hasCastDamageAdjustments, projectCastDamage, projectCastTemplates} from "./variants.mjs";
+import {castDefaults, chooseCastOptions, hasCastDamageAdjustments, hasCastOptions, projectCastDamage, projectCastTemplates} from "./variants.mjs";
 import {placeTemplate} from "./region-handler.mjs";
 import {castDamageModifiers, renderDamageAdjustments} from "./damage-chat.mjs";
 
@@ -15,9 +15,13 @@ export function getChatDamagePlan(item, message, base, powerChanges, castContext
 }
 
 export function castTemplateControls(item, message, castContext, card, rollDamage) {
-  if (item?.type !== "power" || !message.isContentVisible || !item.testUserPermission(game.user, "LIMITED")) return null;
+  if (!item || !message.isContentVisible || !item.testUserPermission(game.user, "LIMITED")) return null;
+  // The HUD builds its card asynchronously and moves the existing message nodes
+  // into it. Interim controls would be carried along with its final controls.
+  if (game.modules.get("swade-hud")?.active && message.flags?.["swade-hud"]?.powerCast
+    && !card?.classList.contains("swade-hud-power-cast")) return null;
   const automation = readCastAutomation(item);
-  const powers = game.modules.get("swade-better-powers")?.api;
+  const powers = item.type === "power" ? game.modules.get("swade-better-powers")?.api : null;
   const damageRaises = powers?.getPowerDamageRaiseLevels?.(message) ?? [];
   const hasTemplates = automation.enabled && automation.shapes.length > 0;
   if (!hasTemplates && !damageRaises.length) return null;
@@ -26,17 +30,18 @@ export function castTemplateControls(item, message, castContext, card, rollDamag
   const defaultDamageRaise = damageRaises.findLast(level => level <= (castContext?.raises ?? 0));
   const group = document.createElement("div");
   group.className = "card-buttons sbt-cast-template-controls";
-  if (hasTemplates) group.classList.add("template-controls");
-  const title = document.createElement("h4");
-  title.className = "actions-subheading";
-  title.innerHTML = `<i class="fa-solid fa-bullseye" aria-hidden="true"></i> `;
-  title.append(game.i18n.localize("SWADE.Templates.Available"));
+  if (hasTemplates) {
+    group.classList.add("template-controls");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", game.i18n.localize("SWADE.Templates.Available"));
+  }
   const buttons = document.createElement("span");
   buttons.className = "flexrow";
   const settings = document.createElement("button");
   settings.type = "button";
   settings.dataset.sbtCastOptions = "true";
   settings.textContent = sbsI18n("swade-better-templates.UI.Castoptions_da78c6f720");
+  const showOptions = hasCastOptions(automation) || damageRaises.length > 0;
   let busy = false;
   const withButton = (button, action) => async event => {
     event.preventDefault();
@@ -108,7 +113,7 @@ export function castTemplateControls(item, message, castContext, card, rollDamag
       }));
       nodes.push(button);
     }
-    buttons.replaceChildren(...nodes, settings);
+    buttons.replaceChildren(...nodes);
   }
   async function choose() {
     const initialChoices = selected ?? {...choice, raise: Math.max(choice.raise, defaultDamageRaise ?? 0)};
@@ -123,8 +128,8 @@ export function castTemplateControls(item, message, castContext, card, rollDamag
     return true;
   }
   settings.addEventListener("click", withButton(settings, choose));
-  if (hasTemplates) group.append(title);
-  group.append(buttons);
+  if (hasTemplates) group.append(buttons);
+  if (showOptions) group.append(settings);
   renderButtons();
   renderDamage();
   return group;

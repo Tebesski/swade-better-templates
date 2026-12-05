@@ -5,6 +5,13 @@ import {expandTraitFormula, formulaResult, numericFormula} from "../scripts/form
 import {distanceInInches} from "../scripts/geometry.mjs";
 import {castDefaults, hasTemplateReplacements, projectCastDamage, projectCastTemplates, resolveCastOptions, templateShapeData} from "../scripts/variants.mjs";
 
+test("plain dice and validation formulas do not read actor skills", () => {
+  const actor = {get items() { throw new Error("Unexpected skill lookup"); }};
+  assert.equal(expandTraitFormula("2d6x + 1", actor, {roll: true}), "2d6x + 1");
+  assert.equal(expandTraitFormula("@actor.stats.toughness", actor, {roll: true}), "@actor.stats.toughness");
+  assert.equal(expandTraitFormula("@spirit/2", actor, {validate: true}), "4/2");
+});
+
 test("request penalties survive normalization and template export", () => {
   const behavior = defaultBehavior("requestRoll");
   assert.equal(behavior.system.request.penalty, 0);

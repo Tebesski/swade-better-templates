@@ -51,6 +51,15 @@ function injectBuilder(app, html) {
     checkbox.name = path;
     checkbox.id = `${app.id}-${shape.key}`;
     checkbox.checked = itemTemplateSelected(item, shape);
+    checkbox.addEventListener("change", async event => {
+      // These injected options are module flags, outside SWADE's sheet schema.
+      event.stopPropagation();
+      try { await item.update({[path]: checkbox.checked}); }
+      catch (error) {
+        checkbox.checked = itemTemplateSelected(item, shape);
+        ui.notifications.error(error.message);
+      }
+    });
     const label = document.createElement("label");
     label.htmlFor = checkbox.id;
     label.textContent = shape.label;
@@ -125,47 +134,57 @@ Hooks.on("renderApplicationV2", (app, html) => {
     addRingButtons(card, actor.items.get(card.dataset.itemId));
   }
 });
+const chatTemplateHandlers = new WeakMap();
 Hooks.on("renderChatMessageHTML", (message, html) => {
+  const content = html.querySelector(".message-content");
+  if (!content || !message.isContentVisible) return;
   const card = html.querySelector(".swade.item-card[data-item-uuid]");
   const cast = game.modules.get("swade-better-powers")?.api?.getCastContext?.(message);
   const hudCard = game.modules.get("swade-hud")?.active && message.flags?.["swade-hud"]?.powerCast;
-  if (cast && !hudCard && !card && (game.user.isGM || message.isAuthor)) {
-    const power = foundry.utils.fromUuidSync(cast.itemUuid);
-    if (power?.actor?.isOwner) {
-      const controls = castTemplateControls(power, message, cast);
-      if (controls) html.querySelector(".message-content")?.append(controls);
-    }
-  }
-  const itemUuid = message.getFlag("swade", "item") ?? message.getFlag("swade", "itemUuid") ?? html.querySelector("[data-item-uuid]")?.dataset.itemUuid;
+  const itemUuid = message.getFlag("swade", "item") ?? message.getFlag("swade", "itemUuid")
+    ?? html.querySelector("[data-item-uuid]")?.dataset.itemUuid ?? cast?.itemUuid ?? hudCard?.itemUuid;
   if (!itemUuid) return;
   const item = foundry.utils.fromUuidSync(itemUuid);
+  const previousHandler = chatTemplateHandlers.get(html);
+  if (previousHandler) html.removeEventListener("click", previousHandler, {capture: true});
+  chatTemplateHandlers.delete(html);
   if (item && readAutomation(item).enabled && (game.user.isGM || message.isAuthor || item.actor?.isOwner)) {
-    html.addEventListener("click", event => {
+    const handler = event => {
       const button = event.target.closest("button[data-template]");
       if (!button || button.closest(".sbt-cast-template-controls") || button.disabled) return;
       const shape = SHAPES.find(entry => entry.preset === button.dataset.template);
       if (!shape) return;
       event.preventDefault(); event.stopImmediatePropagation();
       placeTemplate(item, shape.key, {castContext: cast, chatMessageId: message.id}).catch(error => ui.notifications.error(error.message));
-    }, {capture: true});
+    };
+    html.addEventListener("click", handler, {capture: true});
+    chatTemplateHandlers.set(html, handler);
   }
+  // Non-power items use the same named shape controls as power cards.
+  content.querySelectorAll(".sbt-chat-place").forEach(button => button.remove());
+  // Only the HUD's final renderer owns template controls on its cast cards.
+  if (hudCard) return;
   if (game.user.isGM || message.isAuthor || item?.actor?.isOwner) {
-    const controls = card && !hudCard ? castTemplateControls(item, message, cast, card) : null;
-    const previous = card?.querySelector(".template-controls");
-    if (controls?.classList.contains("template-controls") && previous) previous.replaceWith(controls);
-    else if (controls) card.append(controls);
-    else {
-      for (const button of previous?.querySelectorAll("button[data-template]") ?? []) {
+    const host = card ?? content;
+    const controls = castTemplateControls(item, message, cast, host);
+    // Better Setting can put controls outside the native item card. Reconcile
+    // the entire message rather than leaving that sibling section in place.
+    const previous = [...content.querySelectorAll(controls?.classList.contains("template-controls")
+      ? ".template-controls, .sbt-cast-template-controls" : ".sbt-cast-template-controls")];
+    if (controls) {
+      // Better Setting may have moved the old options button into the roll.
+      content.querySelectorAll("[data-sbt-cast-options]").forEach(button => button.remove());
+      if (previous.length) previous[0].replaceWith(controls);
+      else host.append(controls);
+      for (const duplicate of previous.slice(1)) duplicate.remove();
+    } else {
+      for (const button of host.querySelectorAll(".template-controls button[data-template]")) {
         const shape = SHAPES.find(entry => entry.preset === button.dataset.template);
         if (shape) button.textContent = shapeButtonLabel(shape);
       }
-      addRingButtons(card, item);
+      addRingButtons(host, item);
     }
   }
-  if (item?.type === "power" || !item?.getFlag(MODULE_ID, "automation") || !readAutomation(item).enabled || html.querySelector(".sbt-chat-place")) return;
-  const button = document.createElement("button"); button.className = "sbt-chat-place"; button.type = "button"; button.innerHTML = `<i class="fa-solid fa-location-crosshairs"></i> ${sbsI18n("swade-better-templates.UI.BetterTemplates_65121bcf28")}`;
-  button.addEventListener("click", () => placeTemplate(item, null, {chatMessageId: message.id}).catch(error => ui.notifications.error(error.message)));
-  html.querySelector(".message-content")?.append(button);
 });
 Hooks.once("ready", async () => {
   if (game.system.id !== "swade") return;

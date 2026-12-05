@@ -72,8 +72,9 @@ try {
   await page.evaluate(async () => {
     const qa = fieldQA;
     qa.oldMessages = new Set(game.messages.map(message => message.id));
-    await qa.combat.nextTurn();
+    void qa.combat.nextTurn();
   });
+  await page.locator('.roll-dialog button[type="submit"]:not([name="extra"])').click();
   await page.waitForFunction(() => game.messages.some(message => !fieldQA.oldMessages.has(message.id) && message.getFlag("swade-better-templates", "regionUuid") === fieldQA.region.uuid));
   const damage = await page.evaluate(() => game.messages.filter(message => !fieldQA.oldMessages.has(message.id) && message.getFlag("swade-better-templates", "regionUuid") === fieldQA.region.uuid)
     .map(message => ({formula: message.rolls[0].formula, targets: message.getFlag("swade", "targets").map(target => target.name)})));
@@ -153,8 +154,9 @@ try {
     await qa.tokens[0].move([{x: 100, y: 100}], {animate: false});
     await qa.combat.update({round: 2, turn: 0, "system.awaitingNextRound": false});
     qa.beforePlayerDamage = new Set(game.messages.map(message => message.id));
-    await qa.combat.nextTurn();
+    void qa.combat.nextTurn();
   });
+  await player.locator('.roll-dialog button[type="submit"]:not([name="extra"])').click();
   await page.waitForFunction(() => game.messages.some(message => !fieldQA.beforePlayerDamage.has(message.id) && message.getFlag("swade-better-templates", "regionUuid") === fieldQA.playerRegion.uuid));
   assert.equal(await page.evaluate(() => game.messages.filter(message => !fieldQA.beforePlayerDamage.has(message.id) && message.getFlag("swade-better-templates", "regionUuid") === fieldQA.playerRegion.uuid)
     .every(message => message.getFlag("swade", "targets").length > 0 && message.getFlag("swade", "targets").every(target => target.uuid !== fieldQA.tokens[0].uuid))), true);

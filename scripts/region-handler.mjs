@@ -1,15 +1,17 @@
 import {t as sbsI18n} from "./i18n.mjs";
 import {MODULE_ID, FLAG_SCOPE, SHAPES, readCastAutomation, readRegionAutomation, clone, durationSeconds, combatExpiry, combatHasExpired, escapeHTML as E} from "./data.mjs";
-import {automationBehavior, buildBehaviorData, cleanupRegionEffects, initializeInsideTokens, isActiveGM, runtimeAutomation, stopRegionSounds, dispatchRegionEvent} from "./runtime.mjs";
+import {automationBehavior, buildBehaviorData, cleanupRegionEffects, initializeInsideTokens, isActiveGM, runtimeAutomation, stopRegionSounds, dispatchRegionEvent, playPlacementSounds} from "./runtime.mjs";
 import {fittedLights, placementDistance, regionBounds, regionCenter, regionOutline} from "./geometry.mjs";
 import {numericFormula} from "./formulas.mjs";
 import {registerPlacementPreview, templateAppearance} from "./placement.mjs";
 import {placementTokens, selectPlacementTokens} from "./cover.mjs";
-import {addPlacementTargetsToMessage} from "./chat-targets.mjs";
+import {addPlacementTargetsToMessage, matchesActivatedPower} from "./chat-targets.mjs";
 import {attachmentCandidate, registerSmallBlastContainment} from "./token-area.mjs";
 import {hasActivePowerTimer, linkedPowerTimer, registerPowerMaintenance} from "./power-maintenance.mjs";
 import {combatIncludesScene} from "./turn-triggers.mjs";
 import {hasCastOptions, resolveCastOptions, templateShapeData} from "./variants.mjs";
+import {eligiblePlacementTargets} from "./targets.mjs";
+import {postPlacementEvasion} from "./evasion.mjs";
 
 const deleting = new Set(), initializing = new Set(), syncing = new Map();
 const initializationDone = new Map();
@@ -23,7 +25,15 @@ export function sourceToken(item, scene, user = game.user) {
   if (contextual?.parent?.id === scene.id && contextual.testUserPermission(user, "OWNER")) return contextual;
   return item.actor ? scene.tokens.find(t => t.actor?.uuid === item.actor.uuid && t.testUserPermission(user, "OWNER")) : null;
 }
-export async function placeTemplate(itemOrUuid, shapeKey = null, {castContext, castChoices, chatMessageId} = {}) {
+function placementSource(region, item, user) {
+  const card = game.messages.get(region.getFlag(MODULE_ID, "chatMessageId"));
+  const selected = region.parent.tokens.get(region.getFlag(MODULE_ID, "placement")?.tokenId);
+  const activated = matchesActivatedPower(card, user, item, selected?.actor, selected);
+  const valid = selected?.testUserPermission(user, "OWNER") && (activated || !item.actor || selected.actor?.uuid === item.actor.uuid);
+  const token = valid ? selected : sourceToken(item, region.parent, user);
+  return {token, activated, actor: activated ? token?.actor : item.actor ?? token?.actor};
+}
+export async function placeTemplate(itemOrUuid, shapeKey = null, {castContext, castChoices, chatMessageId, source} = {}) {
   const item = typeof itemOrUuid === "string" ? await fromUuid(itemOrUuid) : itemOrUuid;
   if (!item || !item.testUserPermission(game.user, "LIMITED")) throw new Error(sbsI18n("swade-better-templates.UI.Youcannotaccessthistemplateitem_9288d20464"));
   if (!canvas.ready || !canvas.scene) return ui.notifications.warn(sbsI18n("swade-better-templates.UI.Viewascenebeforeplacinga_106925ef81"));
@@ -40,11 +50,17 @@ export async function placeTemplate(itemOrUuid, shapeKey = null, {castContext, c
     shape = shapes.find(s => s.key === selected);
   }
   if (!shape) return;
-  if (chatMessageId || shape.type === "ring" || chooseCastShape || (castContext || castChoices) && hasCastOptions(automation)) {
+  const card = chatMessageId && game.messages.get(chatMessageId);
+  const activated = matchesActivatedPower(card, game.user, item, source?.actor, source);
+  const token = source?.parent === canvas.scene && source.testUserPermission(game.user, "OWNER")
+    && (activated || !item.actor || source.actor?.uuid === item.actor.uuid) ? source : null;
+  if (card?.flags?.["swade-better-combat"]?.activatedPower && !token) return ui.notifications.warn("View the activated power’s source token before placing its template.");
+  const templateFlags = {chatMessageId, ...(token ? {placement: {tokenId: token.id}} : {})};
+  if (chatMessageId || token || shape.type === "ring" || chooseCastShape || (castContext || castChoices) && hasCastOptions(automation)) {
     return canvas.regions.placeRegion({
       name: shape.label, color: game.user.color, levels: [canvas.level.id], visibility: CONST.REGION_VISIBILITY.ALWAYS,
       shapes: [templateShapeData(shape, canvas.grid)],
-      flags: {swade: {preset: shape.preset, origin: item.uuid}, [MODULE_ID]: {chatMessageId}}
+      flags: {swade: {preset: shape.preset, origin: item.uuid}, [MODULE_ID]: templateFlags}
     }, {chooseCastShape, castContext, castChoices});
   }
   return game.swade.util.createRegionFromPreset(shape.preset, item);
@@ -62,18 +78,22 @@ function regionAutomation(automation, region, item, actor) {
 export async function applyRegionAutomation(region, item, userId = game.user.id) {
   if (!isActiveGM() || initializing.has(region.uuid) || region.getFlag(MODULE_ID, "managed")?.initialized || automationBehavior(region)) return;
   const saved = readRegionAutomation(item, region.getFlag(MODULE_ID, "cast"));
-  if (!saved?.enabled) return;
+  if (!saved?.enabled) {
+    const messageId = region.getFlag(MODULE_ID, "chatMessageId");
+    const user = game.users.get(userId);
+    if (!messageId || !user || !item.testUserPermission(user, "LIMITED")) return;
+    const {actor} = placementSource(region, item, user);
+    const areaTokens = placementTokens(region).filter(token => !token.hidden || token.testUserPermission(user, "OWNER"));
+    await addPlacementTargetsToMessage(messageId, [], user, item, actor, {areaTokens});
+    return;
+  }
   initializing.add(region.uuid);
   let finish;
   initializationDone.set(region.uuid, new Promise(resolve => { finish = resolve; }));
   try {
     const scene = region.parent, user = game.users.get(userId);
     if (!user || !item.testUserPermission(user, "LIMITED")) return;
-    const pending = region.getFlag(MODULE_ID, "placement") ?? {};
-    const token = scene.tokens.get(pending.tokenId);
-    const validToken = token?.testUserPermission(user, "OWNER") && (!item.actor || token.actor?.uuid === item.actor.uuid);
-    const placerToken = validToken ? token : sourceToken(item, scene, user);
-    const actor = item.actor ?? placerToken?.actor;
+    const {token: placerToken, actor, activated} = placementSource(region, item, user);
     const automation = regionAutomation(saved, region, item, actor);
     if (automation.placementRange.enabled) {
       const max = numericFormula(automation.placementRange.max, actor, {min: 0});
@@ -97,7 +117,8 @@ export async function applyRegionAutomation(region, item, userId = game.user.id)
     const placedAt = game.time.worldTime, seconds = durationSeconds(automation.expiration);
     const managed = {itemUuid: item.uuid, itemName: automation.label || item.name, ownerId: userId, placedAt, durationSeconds: seconds, expiresAt: seconds === null ? null : placedAt + seconds,
       combatExpiration: schedule, durationRounds: seconds === null ? null : Math.ceil(seconds / 6), hiddenFromPlayers: automation.advanced.hideFromPlayers, resolvedAutomation: automation, trackInTracker: !removeOnPlacement};
-    managed.powerTimerUuid = linkedPowerTimer(item, region);
+    managed.activatedPower = activated;
+    managed.powerTimerUuid = activated ? null : linkedPowerTimer(item, region);
     const powerTimer = managed.powerTimerUuid && foundry.utils.fromUuidSync(managed.powerTimerUuid);
     managed.powerMaintenance = Number(powerTimer?.getFlag("swade-better-powers", "maintenance") || 0);
     const update = {name: managed.itemName, ...templateAppearance(automation, region.shapes), [`flags.${FLAG_SCOPE}.managed`]: managed};
@@ -108,25 +129,37 @@ export async function applyRegionAutomation(region, item, userId = game.user.id)
     const behaviors = buildBehaviorData(automation, {itemUuid: item.uuid, placerTokenUuid: placerToken?.uuid ?? "", ownerId: userId, actor});
     if (behaviors.length) await region.createEmbeddedDocuments("RegionBehavior", behaviors);
     await createAttachments(region, automation);
-    const selectedPlacementTokens = placementTokens(region);
+    const messageId = region.getFlag(MODULE_ID, "chatMessageId");
+    const inside = messageId || automation.selectTokensOnPlacement !== false
+      || automation.behaviors.some(entry => entry.enabled && entry.triggers.includes("onPlace"))
+      ? placementTokens(region) : [];
+    const eligible = messageId || automation.selectTokensOnPlacement !== false
+      ? eligiblePlacementTargets(inside, automation.behaviors, placerToken).filter(token => !token.hidden || token.testUserPermission(user, "OWNER")) : [];
+    const selectedPlacementTokens = automation.selectTokensOnPlacement !== false ? eligible : [];
     const placementTargetIds = selectedPlacementTokens.map(token => token.id);
     if (automation.selectTokensOnPlacement !== false) {
       await selectPlacementTokens(region, user, placementTargetIds);
-      const messageId = region.getFlag(MODULE_ID, "chatMessageId");
-      if (messageId) await addPlacementTargetsToMessage(messageId, selectedPlacementTokens, user);
     }
+    if (messageId && eligible.length) await addPlacementTargetsToMessage(messageId, selectedPlacementTokens, user, item, actor, {areaTokens: eligible});
+    await postPlacementEvasion({region, item, caster: actor, placer: placerToken, user, messageId, tokens: inside, behaviors: automation.behaviors});
     await initializeInsideTokens(region);
-    await Promise.all([...region.tokens].map(token => dispatchRegionEvent(region, {name: sbsI18n("swade-better-templates.UI.onPlace_76085f67e6"), data: {token}})));
-    if (removeOnPlacement) {
-      await deleteManagedRegion(region.uuid, {skipInitialization: true});
-      // Region teardown and exit behaviors can clear targets. Keep the original
-      // placement selection even though the region no longer has members.
-      if (automation.selectTokensOnPlacement !== false) await selectPlacementTokens(region, user, placementTargetIds);
-      return;
+    await Promise.all([playPlacementSounds(region, inside, actor, placerToken),
+      ...inside.map(token => dispatchRegionEvent(region, {name: sbsI18n("swade-better-templates.UI.onPlace_76085f67e6"), data: {token}}))]);
+    if (removeOnPlacement) await deleteManagedRegion(region.uuid, {skipInitialization: true});
+    const damageOnPlacement = inside.length && automation.behaviors.some(entry => entry.enabled && entry.type === "rollDamage" && entry.triggers.includes("onPlace"));
+    if (automation.selectTokensOnPlacement !== false && (removeOnPlacement || damageOnPlacement)) {
+      // Teardown can clear targets and damage dialogs select their own targets.
+      await selectPlacementTokens(region, user, placementTargetIds);
     }
+    if (removeOnPlacement) return;
     if (automation.attachable) {
       const recipient = user.active ? user : game.user;
-      const tokenId = recipient.id === game.user.id ? await chooseAttachment({regionUuid: region.uuid}, {user: game.user}) : await recipient.query(`${MODULE_ID}.attach`, {regionUuid: region.uuid}, {timeout: 120000});
+      const request = {regionUuid: region.uuid};
+      const tokenId = recipient.id === game.user.id ? await chooseAttachment(request, {user: game.user})
+        : await recipient.query(`${MODULE_ID}.attach`, request, {timeout: 120000}).catch(error => {
+          console.warn(`${MODULE_ID} | Attachment picker unavailable`, error);
+          return null;
+        });
       const target = scene.tokens.get(tokenId);
       if (target && attachmentCandidate(region, target, user)) await region.update({"attachment.token": target.id});
     }
@@ -139,7 +172,10 @@ export async function applyRegionAutomation(region, item, userId = game.user.id)
     throw error;
   } finally { initializing.delete(region.uuid); initializationDone.delete(region.uuid); finish(); }
 }
-function attachmentType(entry) { return {attachLight: [sbsI18n("swade-better-templates.UI.AmbientLight_36fccd8a0f"), "lights"], attachSound: [sbsI18n("swade-better-templates.UI.AmbientSound_d3e5c36921"), "audio"], attachTile: [sbsI18n("swade-better-templates.UI.Tile_6ea3c1948e"), "tiles"], attachWalls: [sbsI18n("swade-better-templates.UI.Wall_f76ea921ed"), "walls"]}[entry.type]; }
+const attachmentTypes = {attachLight: ["AmbientLight", "lights"], attachSound: ["AmbientSound", "audio"],
+  attachTile: ["Tile", "tiles"], attachWalls: ["Wall", "walls"]};
+const attachmentDocuments = Object.values(attachmentTypes).map(([document]) => document);
+const attachmentType = entry => attachmentTypes[entry.type];
 async function createAttachments(primary, automation) {
   const scene = primary.parent;
   const children = [];
@@ -184,8 +220,9 @@ function attachmentSources(primary, owner, entry) {
 }
 export async function syncAttachments(region) {
   const managed = region.getFlag(MODULE_ID, "managed");
-  if (!managed || deleting.has(region.uuid)) return;
+  if (!managed || deleting.has(region.uuid) || initializing.has(region.uuid) || !region.parent.regions.has(region.id)) return;
   const primary = managed.primaryRegionUuid ? await fromUuid(managed.primaryRegionUuid) : region;
+  if (!primary || deleting.has(primary.uuid)) return;
   const automation = primary?.getFlag(MODULE_ID, "managed")?.resolvedAutomation ?? runtimeAutomation(primary);
   if (!automation) return;
   if (region.uuid === primary.uuid) for (const uuid of managed.contiguousGroupRegionUuids ?? []) {
@@ -205,6 +242,35 @@ export async function syncAttachments(region) {
     }
   }
 }
+function queueAttachmentSync(region) {
+  const pending = syncing.get(region.uuid);
+  if (pending) { pending.dirty = true; return; }
+  const state = {dirty: true};
+  syncing.set(region.uuid, state);
+  state.done = Promise.resolve().then(async () => {
+    while (state.dirty) {
+      state.dirty = false;
+      await syncAttachments(region);
+    }
+  }).catch(error => console.error(`${MODULE_ID} | Attachment sync`, error))
+    .finally(() => syncing.delete(region.uuid));
+}
+
+async function cleanupAttachments(region) {
+  const scene = region.parent;
+  // A failed placement can leave children created before the group flag was saved.
+  const savedGroup = region.getFlag(MODULE_ID, "managed.contiguousGroupRegionUuids");
+  const children = savedGroup?.length
+    ? savedGroup.filter(uuid => uuid !== region.uuid).map(uuid => scene.regions.get(uuid.split(".").at(-1))).filter(Boolean)
+    : scene.regions.filter(child => child.getFlag(MODULE_ID, "managed.primaryRegionUuid") === region.uuid);
+  await Promise.all([region, ...children].map(doc => syncing.get(doc.uuid)?.done));
+  await Promise.all(attachmentDocuments.map(async name => {
+    const ids = scene.getEmbeddedCollection(name).filter(doc => doc.getFlag(MODULE_ID, "primaryRegionUuid") === region.uuid
+      || doc.getFlag(MODULE_ID, "attachedRegionUuid") === region.uuid).map(doc => doc.id);
+    if (ids.length) await scene.deleteEmbeddedDocuments(name, ids);
+  }));
+  if (children.length) await scene.deleteEmbeddedDocuments("Region", children.map(child => child.id));
+}
 export async function deleteManagedRegion(uuid, {skipInitialization = false} = {}) {
   if (!game.user.isGM) return;
   if (!skipInitialization && initializationDone.has(uuid)) await initializationDone.get(uuid);
@@ -215,12 +281,7 @@ export async function deleteManagedRegion(uuid, {skipInitialization = false} = {
   deleting.add(uuid);
   try {
     await cleanupRegionEffects(region); await stopRegionSounds(region);
-    for (const name of [sbsI18n("swade-better-templates.UI.AmbientLight_36fccd8a0f"), sbsI18n("swade-better-templates.UI.AmbientSound_d3e5c36921"), sbsI18n("swade-better-templates.UI.Tile_6ea3c1948e"), sbsI18n("swade-better-templates.UI.Wall_f76ea921ed")]) {
-      const ids = region.parent.getEmbeddedCollection(name).filter(d => d.getFlag(MODULE_ID, "primaryRegionUuid") === uuid || d.getFlag(MODULE_ID, "attachedRegionUuid") === uuid).map(d => d.id);
-      if (ids.length) await region.parent.deleteEmbeddedDocuments(name, ids);
-    }
-    const children = (managed?.contiguousGroupRegionUuids ?? []).filter(id => id !== uuid).map(id => id.split(".").at(-1)).filter(id => region.parent.regions.has(id));
-    if (children.length) await region.parent.deleteEmbeddedDocuments("Region", children);
+    await cleanupAttachments(region);
     if (region.parent.regions.has(region.id)) await region.delete();
   } finally { deleting.delete(uuid); }
 }
@@ -229,18 +290,30 @@ async function deletedRegionCleanup(region) {
   if (initializationDone.has(region.uuid)) await initializationDone.get(region.uuid);
   const managed = region.getFlag(MODULE_ID, "managed");
   if (managed.primaryRegionUuid) return deleteManagedRegion(managed.primaryRegionUuid);
-  // The document is already absent from the collection, so clean against its saved UUID.
-  await cleanupRegionEffects(region); await stopRegionSounds(region);
-  for (const name of [sbsI18n("swade-better-templates.UI.AmbientLight_36fccd8a0f"), sbsI18n("swade-better-templates.UI.AmbientSound_d3e5c36921"), sbsI18n("swade-better-templates.UI.Tile_6ea3c1948e"), sbsI18n("swade-better-templates.UI.Wall_f76ea921ed")]) {
-    const ids = region.parent.getEmbeddedCollection(name).filter(d => d.getFlag(MODULE_ID, "primaryRegionUuid") === region.uuid || d.getFlag(MODULE_ID, "attachedRegionUuid") === region.uuid).map(d => d.id);
-    if (ids.length) await region.parent.deleteEmbeddedDocuments(name, ids);
-  }
   deleting.add(region.uuid);
   try {
-    const ids = (managed.contiguousGroupRegionUuids ?? []).map(uuid => uuid.split(".").at(-1)).filter(id => region.parent.regions.has(id));
-    if (ids.length) await region.parent.deleteEmbeddedDocuments("Region", ids);
+    await cleanupRegionEffects(region); await stopRegionSounds(region);
+    await cleanupAttachments(region);
   } finally { deleting.delete(region.uuid); }
 }
+let timedRegions;
+
+function trackExpiration(region) {
+  if (!timedRegions) return;
+  const flag = region.getFlag(MODULE_ID, "managed");
+  if (flag && flag.trackInTracker !== false && (flag.combatExpiration || flag.expiresAt != null)) {
+    timedRegions.set(region.uuid, region);
+  } else timedRegions.delete(region.uuid);
+}
+
+function expirationRegions() {
+  if (!timedRegions) {
+    timedRegions = new Map();
+    for (const scene of game.scenes) for (const region of scene.regions) trackExpiration(region);
+  }
+  return timedRegions.values();
+}
+
 export function sweepExpiration() {
   if (!isActiveGM()) return;
   expirationPending = true;
@@ -254,9 +327,10 @@ export function sweepExpiration() {
 }
 
 async function expireRegions() {
-  for (const scene of game.scenes) {
+  for (const [scene, regions] of Map.groupBy(expirationRegions(), region => region.parent)) {
     const updates = [];
-    for (const region of [...scene.regions]) {
+    for (const region of regions) {
+      if (!scene.regions.has(region.id)) continue;
       const flag = region.getFlag(MODULE_ID, "managed");
       if (!flag || flag.trackInTracker === false || initializing.has(region.uuid)) continue;
       const schedule = flag.combatExpiration;
@@ -304,22 +378,20 @@ export function registerRegionHooks() {
     const origin = region.getFlag("swade", "origin");
     if (!origin && !region.getFlag("swade", "preset")) return;
     const item = origin ? foundry.utils.fromUuidSync(origin) : null;
-    let automation;
+    let automation, token, actor;
     try {
       const saved = item && readRegionAutomation(item, region.getFlag(MODULE_ID, "cast"));
-      automation = saved ? regionAutomation(saved, region, item, item.actor) : null;
+      if (saved?.enabled) ({token, actor} = placementSource(region, item, game.user));
+      automation = saved ? regionAutomation(saved, region, item, actor) : null;
     }
     catch (error) { ui.notifications.warn(error.message); return false; }
     region.updateSource(templateAppearance(automation, region.shapes));
     if (!automation?.enabled) return;
     const shape = SHAPES.find(s => s.preset === region.getFlag("swade", "preset"));
     if (shape && !automation.shapes.includes(shape.key) && !region.getFlag(MODULE_ID, "cast")) { ui.notifications.warn(sbsI18n("swade-better-templates.UI.Thisshapeisnotenabledin_13aa2fc8f8")); return false; }
-    const selected = region.parent.tokens.get(region.getFlag(MODULE_ID, "placement")?.tokenId);
-    const token = selected?.testUserPermission(game.user, "OWNER") && (!item.actor || selected.actor?.uuid === item.actor.uuid)
-      ? selected : sourceToken(item, region.parent);
     if (automation.placementRange.enabled) {
       try {
-        const max = numericFormula(automation.placementRange.max, item.actor ?? token?.actor, {min: 0});
+        const max = numericFormula(automation.placementRange.max, actor, {min: 0});
         if (!token || placementDistance(region, token) > max) {
           ui.notifications.warn(sbsI18n("swade-better-templates.UI.Placewithinoftheplacingtoken_bca757627f", {p0: (max)}));
           return false;
@@ -329,21 +401,27 @@ export function registerRegionHooks() {
     region.updateSource({[`flags.${MODULE_ID}.placement`]: {tokenId: token?.id ?? null, userId}});
   });
   Hooks.on("createRegion", (region, _options, userId) => {
+    trackExpiration(region);
     const origin = region.getFlag("swade", "origin");
     if (!origin || !isActiveGM() || region.getFlag(MODULE_ID, "scratch")) return;
     attempt(async () => { const item = await fromUuid(origin); if (item) await applyRegionAutomation(region, item, userId); });
   });
   Hooks.on("updateRegion", (region, changes) => {
+    if (changes.flags || Object.keys(changes).some(key => key.startsWith("flags."))) trackExpiration(region);
     if (!isActiveGM() || !(changes.shapes || changes.levels || changes.elevation || changes.restriction)) return;
     const managed = region.getFlag(MODULE_ID, "managed");
     if (!managed || !(managed.primaryRegionUuid || managed.contiguousGroupRegionUuids?.length
       || (managed.resolvedAutomation ?? runtimeAutomation(region))?.behaviors.some(entry => entry.enabled && attachmentType(entry)))) return;
-    const previous = syncing.get(region.uuid) ?? Promise.resolve();
-    const next = previous.catch(() => {}).then(() => syncAttachments(region)); syncing.set(region.uuid, next);
-    next.catch(error => console.error(`${MODULE_ID} | Attachment sync`, error)).finally(() => { if (syncing.get(region.uuid) === next) syncing.delete(region.uuid); });
+    queueAttachmentSync(region);
   });
-  Hooks.on("deleteRegion", region => attempt(() => deletedRegionCleanup(region)));
+  Hooks.on("deleteRegion", region => {
+    timedRegions?.delete(region.uuid);
+    attempt(() => deletedRegionCleanup(region));
+  });
+  Hooks.on("createScene", scene => { for (const region of scene.regions) trackExpiration(region); });
+  Hooks.on("updateScene", (_scene, changes) => { if (Object.hasOwn(changes, "regions")) timedRegions = undefined; });
   Hooks.on("deleteScene", scene => {
+    for (const region of scene.regions) timedRegions?.delete(region.uuid);
     if (!isActiveGM()) return;
     attempt(async () => { for (const region of scene.regions) if (region.getFlag(MODULE_ID, "managed")) { await cleanupRegionEffects(region); await stopRegionSounds(region); } });
   });

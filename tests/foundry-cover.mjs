@@ -22,10 +22,11 @@ try {
       await scene.activate(); await canvas.initializing; await scene.view();
       while (!canvas.ready || canvas.scene?.id !== scene.id) await new Promise(resolve => setTimeout(resolve, 50));
       actor = await Actor.create({name: prefix, type: "npc"});
-      const [outside, inside, friend] = await scene.createEmbeddedDocuments("Token", [
+      const tokens = await scene.createEmbeddedDocuments("Token", [
         {name: "Outside", actorId: actor.id, actorLink: true, x: 100, y: 400},
         {name: "Inside", actorId: actor.id, actorLink: true, x: 400, y: 400},
         {name: "Friend", actorId: actor.id, actorLink: true, x: 500, y: 400}]);
+      const [outside, inside, friend] = ["Outside", "Inside", "Friend"].map(name => tokens.find(token => token.name === name));
       while (canvas.tokens.placeables.length !== 3) await new Promise(resolve => setTimeout(resolve, 50));
       const automation = api.defaultAutomation();
       automation.shapes = ["small"]; automation.expiration.enabled = false;

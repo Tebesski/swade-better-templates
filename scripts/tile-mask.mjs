@@ -1,6 +1,5 @@
 // Template Wizard's PIXI mask approach, using v14's native region polygons.
 import {MODULE_ID} from "./data.mjs";
-import {regionOutline} from "./geometry.mjs";
 
 const masks = new Map();
 let pending;
@@ -18,9 +17,11 @@ function cancelRetry(id) {
 function clearMask(uuid) {
   const record = masks.get(uuid);
   if (!record) return;
-  if (record.target?.mask === record.mask) record.target.mask = null;
-  record.mask.parent?.removeChild(record.mask);
-  record.mask.destroy({children: true});
+  if (!record.target.destroyed && record.target.mask === record.mask) record.target.mask = null;
+  if (!record.mask.destroyed) {
+    record.mask.parent?.removeChild(record.mask);
+    record.mask.destroy({children: true});
+  }
   masks.delete(uuid);
 }
 function refreshMask(tile, attempt = 0) {
@@ -37,15 +38,28 @@ function refreshMask(tile, attempt = 0) {
   clearMask(tile.uuid);
   const mask = new PIXI.Graphics();
   mask.eventMode = "none"; mask.renderable = false;
-  for (const outline of regionOutline(region)) {
-    const points = [];
-    for (let i = 0; i < outline.length; i += 2) {
-      const p = parent.toLocal(new PIXI.Point(outline[i], outline[i + 1]), canvas.stage);
-      points.push(p.x, p.y);
-    }
-    if (points.length < 6) continue;
-    mask.beginFill(0xffffff, 1); mask.drawPolygon(points); mask.endFill();
-  }
+  const point = new PIXI.Point();
+  const local = new PIXI.Point();
+  let skipUpdate = false;
+  mask.beginFill(0xffffff, 1);
+  // Native drawing preserves the polygon tree's holes and nested islands.
+  region.polygonTree.drawShape({
+    drawShape(polygon) {
+      const outline = polygon.points;
+      const points = new Array(outline.length);
+      for (let i = 0; i < outline.length; i += 2) {
+        point.set(outline[i], outline[i + 1]);
+        parent.toLocal(point, canvas.stage, local, skipUpdate);
+        skipUpdate = true;
+        points[i] = local.x;
+        points[i + 1] = local.y;
+      }
+      mask.drawPolygon(points);
+    },
+    beginHole: () => mask.beginHole(),
+    endHole: () => mask.endHole()
+  });
+  mask.endFill();
   parent.addChild(mask); target.mask = mask;
   masks.set(tile.uuid, {mask, target});
 }

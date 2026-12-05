@@ -72,6 +72,15 @@ export function resolveCastOptions(automation, selection = {}, {item, actor = it
         if (duration !== "") resolved.expiration.amount = duration;
         if (unit) resolved.expiration.unit = unit;
         if (expiration) Object.assign(resolved.expiration, {enabled: expiration !== "never", currentTurnEnd: expiration === "turn", removeOnPlacement: expiration === "placement"});
+      } else if (change.type === "modifyEvasion") {
+        const {modifier, trait, flags, note} = change.system;
+        for (const entry of resolved.behaviors) {
+          if (!entry.enabled || entry.type !== "evasion") continue;
+          if (modifier !== "") entry.system.modifier = `(${entry.system.modifier}) + (${modifier})`;
+          if (trait.trim()) entry.system.trait = trait.trim();
+          entry.system.flags = splitList([...splitList(entry.system.flags), ...splitList(flags)]).join(", ");
+          entry.system.note = [entry.system.note.trim(), note.trim()].filter(Boolean).join("\n");
+        }
       } else if (change.type === "adjustDuration" && !isPowerDurationChange(change)) {
         const {operation, amount} = change.system;
         if (!Number.isSafeInteger(amount) || amount < 0) return;

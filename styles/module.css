@@ -2457,3 +2457,45 @@ button.sbt-chat-place { transition: none !important; animation: none !important;
 
 .sbt-inline-behaviors .sbt-add-row > button { width: auto; font-size: 12px; min-height: 24px; padding: 2px 6px; }
 .sbt-inline-behaviors .sbt-behavior-fields { margin-bottom: 8px; }
+.sbt-evasion-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 32%);
+  pointer-events: none;
+  animation: sbt-evasion-dim ease-in-out both;
+}
+
+.sbt-evasion-word {
+  color: #f4f9ff;
+  font: 600 clamp(3rem, 8vw, 8rem) / 1.1 "JetBrains Mono", ui-monospace, monospace;
+  letter-spacing: .14em;
+  text-shadow: 0 0 .28em rgb(190 222 255 / 35%);
+}
+
+.sbt-evasion-word > span {
+  display: inline-block;
+  white-space: pre;
+  animation: sbt-evasion-smoke 2.06s ease-in-out both;
+}
+
+@keyframes sbt-evasion-smoke {
+  0% { transform: translateY(.31em) scale(.8); opacity: 0; filter: blur(.125em); }
+  14%, 60% { transform: none; opacity: 1; filter: blur(0); color: #f4f9ff; }
+  82% { color: #4ff8ff; }
+  100% { transform: translate(.19em, -.69em) rotate(14deg) scale(1.45); opacity: 0; filter: blur(.22em); }
+}
+
+@keyframes sbt-evasion-dim {
+  0%, 100% { opacity: 0; }
+  15%, 70% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sbt-evasion-word > span { animation: none; }
+}
+
+.sbt-evasion-card .sbe-target-row { flex-wrap: wrap; }
+.sbt-evasion-card .sbt-evasion-note { flex-basis: 100%; margin: 0 0 2px 30px; white-space: pre-wrap; }
