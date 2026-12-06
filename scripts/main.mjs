@@ -3,7 +3,9 @@ import {MODULE_ID, SUPPORTED_TYPES, SHAPES, shapeButtonLabel, itemTemplatePath, 
 import {renderLibraryBehaviors, openBuilder, syncBuilderShapes, syncBuilderModifiers} from "./builder.mjs";
 import {TemplatesLibrary, trustAutomation} from "./library.mjs";
 import {effectCatalog, traitCatalog, flagCatalog, pickEffect} from "./integrations.mjs";
-import {buildBehaviorData, registerBehaviorModel, registerRuntimeHooks, dispatchRegionEvent, isActiveGM, initializeInsideTokens, cleanupRemovedNotes} from "./runtime.mjs";
+import {automationBehavior, buildBehaviorData, registerBehaviorModel, registerRuntimeHooks, dispatchRegionEvent, executeBehavior,
+  isActiveGM, initializeInsideTokens, cleanupRemovedNotes, runtimeAutomation} from "./runtime.mjs";
+import {coverAgainst, tokenCoverZones} from "./cover.mjs";
 import {applyRegionAutomation, deleteManagedRegion, migrateTokenAttachment, placeTemplate, registerRegionHooks, sweepExpiration} from "./region-handler.mjs";
 import {restoreTrackedRegions, registerTrackerCleanup} from "./tracker.mjs";
 import {registerTileMasks} from "./tile-mask.mjs";
@@ -19,7 +21,8 @@ Hooks.once("init", () => {
   game.modules.get(MODULE_ID).api = Object.freeze({openBuilder, renderLibraryBehaviors, openTemplates: () => new TemplatesLibrary().render({force: true}),
     readAutomation, readCastAutomation, defaultAutomation, defaultBehavior, buildBehaviorData, placeTemplate, getRingTemplates, castTemplateControls, getChatCastOptions, applyRegionAutomation,
     deleteManagedRegion, dispatchRegionEvent, sweepExpiration, effectCatalog, traitCatalog, flagCatalog, pickEffect, trustAutomation,
-    projectDamageChanges, castDamageModifiers, renderDamageAdjustments, getChatDamagePlan});
+    projectDamageChanges, castDamageModifiers, renderDamageAdjustments, getChatDamagePlan,
+    automationBehavior, executeBehavior, runtimeAutomation, coverAgainst, tokenCoverZones});
 });
 
 function injectBuilder(app, html) {
