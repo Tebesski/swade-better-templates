@@ -1,9 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {defaultAutomation, defaultBehavior, normalizeAutomation} from "../scripts/data.mjs";
-import {evasionTargets} from "../scripts/evasion.mjs";
+import {addImprovedDodge, evasionTargets} from "../scripts/evasion.mjs";
 import {eligiblePlacementTargets} from "../scripts/targets.mjs";
 import {resolveCastOptions} from "../scripts/variants.mjs";
+
+test("template Evasion adds Improved Dodge once and respects its stable ID", () => {
+  const modifiers = [{label: "Evasion", value: -2}];
+  addImprovedDodge({itemTypes: {edge: [{name: "Dodge", system: {swid: "dodge"}}]}}, modifiers);
+  assert.equal(modifiers.length, 1);
+  const actor = {itemTypes: {edge: [{name: "Localized Edge", system: {swid: "improved-dodge"}}]}};
+  addImprovedDodge(actor, modifiers);
+  addImprovedDodge(actor, modifiers);
+  assert.deepEqual(modifiers[1], {label: "Localized Edge", value: 2});
+  assert.equal(modifiers.length, 2);
+});
 
 test("normal, raised, and modified casts keep Evasion placement-only", () => {
   const evasion = defaultBehavior("evasion");

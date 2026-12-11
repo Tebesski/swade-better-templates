@@ -11,6 +11,7 @@ const overlaySelector = ".sbt-evasion-overlay";
 const pending = new Set();
 const saving = new Map();
 const menus = new WeakMap();
+const collapsedTargets = new Set();
 const resultQuery = `${MODULE_ID}.evasionResult`;
 
 export function evasionTargets(tokens, behaviors, placer) {
@@ -26,19 +27,33 @@ export function evasionTargets(tokens, behaviors, placer) {
 }
 
 export async function postPlacementEvasion({region, item, caster, placer, user, messageId, tokens, behaviors}) {
-  if (!behaviors.some(entry => entry.enabled && entry.type === "evasion")) return;
   const targets = evasionTargets(tokens, behaviors, placer);
-  if (!targets.length) return;
+  const setting = game.modules.get("swade-better-setting")?.api;
   const source = game.messages.get(messageId);
+  const cast = source && game.modules.get("swade-better-powers")?.api?.getCastContext?.(source);
+  if (cast?.itemUuid === item.uuid && Number(source.significantRoll?.total) >= (cast.targetNumber ?? 4)
+    && !source.significantRoll?.isCritfail) {
+    const included = new Set(targets.map(({token}) => token.actor.uuid));
+    for (const token of tokens) {
+      if (!token.actor || included.has(token.actor.uuid) || !setting?.fantasyEvasion?.(token.actor, item)?.additional) continue;
+      included.add(token.actor.uuid);
+      targets.push({token, entry: {system: {trait: "agility", modifier: -2, note: "", flags: ["unusual-evasion"]}}});
+    }
+  }
+  if (!targets.length) return;
   const api = effectsAPI();
   const castFlags = canUsePlacementCard(source, user, item, caster) ? source.getFlag(EFFECTS_ID, "context")?.item : [];
   const powerFlags = api?.getFlags(item) ?? splitList(item.getFlag(EFFECTS_ID, "tags"));
   const requests = await Promise.all(targets.map(async ({token, entry}) => {
     const {modifier, note, flags} = entry.system;
+    const resolvedFlags = splitList(flags);
     let trait = entry.system.trait.trim() || "agility";
     if (trait.includes(".")) trait = (await fromUuid(trait).catch(() => null))?.name ?? trait;
+    const penalty = numericFormula(modifier, caster ?? token.actor);
+    const ordinaryRelief = penalty === -2 && normalizeName(trait) === "agility" && !resolvedFlags.includes("unusual-evasion")
+      && setting?.fantasyEvasion?.(token.actor, item);
     return {tokenUuid: token.uuid, actorUuid: token.actor.uuid, trait, note,
-      modifier: numericFormula(modifier, caster ?? token.actor), flags: splitList(["evasion", ...powerFlags, ...splitList(castFlags), ...splitList(flags)])};
+      modifier: ordinaryRelief ? 0 : penalty, flags: splitList(["evasion", ...powerFlags, ...splitList(castFlags), ...resolvedFlags])};
   }));
   const notify = new Set();
   const players = game.users.filter(user => !user.isGM);
@@ -282,14 +297,34 @@ function evasionControl(message, request, token) {
 function renderEvasionRows(message, card) {
   const data = requestData(message);
   if (!data || !canReadRequest(message)) return;
+  const existing = card.querySelector(".sbt-evasion-targets");
+  const openTargets = new Set(Array.from(existing?.querySelectorAll(".sbe-target-row[open]") ?? [], row => row.dataset.tokenUuid));
+  const accordion = document.createElement("details");
+  accordion.className = "sbt-evasion-targets";
+  accordion.open = !collapsedTargets.has(message.id);
+  const summary = document.createElement("summary");
+  summary.textContent = t("swade-better-templates.UI.Targets_27445f6ab6");
+  accordion.addEventListener("toggle", () => {
+    if (accordion.open) collapsedTargets.delete(message.id);
+    else collapsedTargets.add(message.id);
+  });
   const list = document.createElement("section");
-  list.className = "sbe-target-responses sbt-evasion-targets";
+  list.className = "sbe-target-responses sbt-evasion-rows";
   for (const request of data.requests) {
     const token = boundToken(request);
     if (!token || token.hidden && !game.user.isGM && !token.actor.isOwner) continue;
-    const row = document.createElement("div");
+    const flags = game.user.isGM ? request.flags ?? [] : [];
+    const description = request.note?.trim();
+    const expandable = description || flags.length;
+    const row = document.createElement(expandable ? "details" : "div");
     row.className = "sbe-target-row";
     row.dataset.tokenUuid = token.uuid;
+    const heading = expandable ? document.createElement("summary") : row;
+    if (expandable) {
+      heading.className = "sbe-target-heading";
+      row.open = openTargets.has(token.uuid);
+      row.append(heading);
+    }
     const image = document.createElement("img");
     image.src = token.texture.src;
     image.className = "sbe-target-portrait";
@@ -300,23 +335,45 @@ function renderEvasionRows(message, card) {
     const controls = document.createElement("span");
     controls.className = "sbe-target-controls";
     controls.append(evasionControl(message, request, token));
-    row.append(image, name, controls);
-    if (request.note.trim()) {
+    heading.append(image, name, controls);
+    if (description) {
       const note = document.createElement("p");
       note.className = "sbt-evasion-note";
       note.textContent = request.note;
       row.append(note);
     }
+    if (flags.length) {
+      const list = document.createElement("ul");
+      list.className = "sbt-evasion-note";
+      for (const flag of flags) {
+        const entry = document.createElement("li");
+        entry.textContent = flag;
+        list.append(entry);
+      }
+      row.append(list);
+    }
     list.append(row);
   }
-  card.querySelector(".sbt-evasion-targets")?.remove();
-  card.append(list);
+  existing?.remove();
+  if (list.childElementCount) {
+    accordion.append(summary, list);
+    card.append(accordion);
+  }
+}
+
+export function addImprovedDodge(actor, modifiers) {
+  const edgeKey = value => normalizeName(value).replace(/\s+/g, "-");
+  const edge = actor.itemTypes?.edge?.find(item => [item.system.swid, item.name].some(value => edgeKey(value) === "improved-dodge"));
+  if (!edge) return;
+  const knownLabels = new Set(["improved-dodge", edgeKey(edge.name)]);
+  if (!modifiers.some(mod => knownLabels.has(edgeKey(mod.label)))) modifiers.push({label: edge.name, value: 2});
 }
 
 export function registerEvasionHooks() {
   CONFIG.queries[resultQuery] = saveResult;
-  const markRoll = (_actor, _trait, roll, _modifiers, options) => {
+  const markRoll = (actor, _trait, roll, modifiers, options) => {
     if (!options?.sbtEvasion || !roll.terms[0]) return;
+    addImprovedDodge(actor, modifiers);
     roll.targetNumber = rollTargetNumber;
     // SWADE reconstructs the submitted roll from its terms.
     roll.terms[0].options.sbtEvasion = true;
@@ -339,6 +396,7 @@ export function registerEvasionHooks() {
   Hooks.on("createChatMessage", message => {
     if (canReadRequest(message) && message.getFlag(MODULE_ID, "evasion")?.notify.includes(game.user.id)) playEvasionNotice();
   });
+  Hooks.on("deleteChatMessage", message => collapsedTargets.delete(message.id));
   Hooks.on("renderChatMessageHTML", (message, html) => {
     const card = html.querySelector(".sbt-evasion-card, .sbt-evade-card");
     if (!card || !requestData(message)) return;

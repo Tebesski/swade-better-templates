@@ -1,10 +1,9 @@
 import {t as sbsI18n, a as sbsI18nAttribute} from "./i18n.mjs";
 import {MODULE_ID, CATALOG, CAST_CATALOG, CAST_CHANGES, SHAPES, shapeTitle, TRIGGERS, TIME_UNITS, BEHAVIOR_TARGETS, clone, configuredBehaviors, defaultBehavior, defaultCostOption, escapeHTML as E, getPath, itemTemplatePath, movementTypes, setPath, readAutomation, normalizeAutomation, mergeModifierDraft, mergeRaiseDraft, exportAutomation, importAutomation, id, variantFields, variantOperations, variantLists} from "./data.mjs";
-import {editAegis, editSceneObject, effectPreview, effectsAPI, flagCatalog, pickEffect, pickTrait, pickRestrictedTrait, traitCatalog} from "./integrations.mjs";
+import {editAegis, editSceneObject, effectPreview, effectsAPI, pickEffect, pickTrait, pickRestrictedTrait, traitCatalog} from "./integrations.mjs";
 import {expandTraitFormula, formulaResult, numericFormula} from "./formulas.mjs";
 import {saveToCompendium, chooseCompendiumTemplate, trustAutomation} from "./library.mjs";
 import {sourceToken} from "./region-handler.mjs";
-import {bindFlagSuggestions} from "../../swade-better-setting/scripts/flag-suggestions.mjs";
 
 const Base = foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2);
 const opened = new Map();
@@ -146,9 +145,6 @@ export class BetterTemplatesBuilder extends Base {
         if (this.isLibraryEditor) this.persistChanges();
       } catch (error) { ui.notifications.warn(sbsI18n("swade-better-templates.UI.Couldnotinsertdroppeddocument_5f99a1b868", {p0: (error.message)})); }
     });
-    for (const input of body.querySelectorAll('[data-kind="flags"]')) {
-      bindFlagSuggestions(input, flagCatalog, {multiple: true, normalize: effectsAPI()?.normalizeFlag});
-    }
     if (body.querySelector('[data-kind="trait"]')) this.updateTraitSuggestions();
     this.refreshFormulaPreviews();
     for (const el of body.querySelectorAll("[data-effect-reference]")) this.refreshEffectPreview(el);
@@ -353,7 +349,7 @@ export class BetterTemplatesBuilder extends Base {
         <span>${value.trait ? E(`${value.name || value.trait} · TN ${value.tn}`) : sbsI18n("swade-better-templates.UI.Norequestconfigured_ee7c35d5ea")}</span></div>`;
     } else {
       const kind = ["uuid", "trait", "flags"].includes(f.type) ? f.type : "";
-      const attrs = `${kind ? `data-kind="${kind}"` : ""} ${kind === "trait" ? `list="${this.id}-traits"` : ""}`;
+      const attrs = `${kind ? `data-kind="${kind}"` : ""} ${kind === "trait" ? `list="${this.id}-traits"` : kind === "flags" ? 'autocomplete="off"' : ""}`;
       const effectReference = entry && [sbsI18n("swade-better-templates.UI.addEffect_48fe869136"), sbsI18n("swade-better-templates.UI.removeEffect_85ddab60cc")].includes(entry.type) && [sbsI18n("swade-better-templates.UI.effectUuid_7370e4889b"), "effect"].includes(f.key);
       const editor = f.type === "number" ? numberInput(path, value, `${attrs} ${f.fractional ? "data-fractional" : ""} ${f.optional ? sbsI18n("swade-better-templates.UI.dataformulaoptionalplaceholderKeepcurrent_343c18950f") : ""}`)
         : f.key === "formula" || f.dice ? formulaInput(path, value, entry?.type === "addDamageDice" ? `${attrs} aria-label="Damage formula to add" placeholder="${entry.system.legacyCount === undefined ? 'e.g. 1d6+1d6x' : sbsI18n("swade-better-templates.UI.Keeppreviousdicecount_ded3bd2b9d")}"` : attrs)

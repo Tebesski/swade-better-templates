@@ -307,10 +307,15 @@ export function normalizeAutomation(raw, item = null) {
   });
   return result;
 }
-export function readAutomation(item) { return normalizeAutomation(item?.getFlag?.(MODULE_ID, "automation"), item); }
+function savedAutomation(item) {
+  return item?.getFlag?.(MODULE_ID, "automation")
+    ?? globalThis.game?.modules?.get?.("swade-better-setting")?.api?.fantasyTemplateAutomation?.(item);
+}
+
+export function readAutomation(item) { return normalizeAutomation(savedAutomation(item), item); }
 
 export function readCastAutomation(item) {
-  const saved = item?.getFlag?.(MODULE_ID, "automation");
+  const saved = savedAutomation(item);
   const setting = globalThis.game?.modules?.get?.("swade-better-setting");
   const globals = setting?.active ? setting.api?.getGlobalModifiers?.(item, "templates", saved?.modifiers ?? []) ?? [] : [];
   const changes = globals.filter(row => row.options?.some(option => option.changes?.length) || row.changes?.length);
@@ -325,7 +330,8 @@ export function readRegionAutomation(item, selection) {
     const cast = readCastAutomation(item);
     if (cast.modifiers.some(row => selection.modifiers.includes(row.id))) return cast;
   }
-  return item?.getFlag?.(MODULE_ID, "automation") ? readAutomation(item) : null;
+  const saved = savedAutomation(item);
+  return saved ? normalizeAutomation(saved, item) : null;
 }
 
 // Apply edits made in an open builder without overwriting changes saved in the power sheet.

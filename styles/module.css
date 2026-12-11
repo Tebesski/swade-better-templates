@@ -2497,5 +2497,9 @@ button.sbt-chat-place { transition: none !important; animation: none !important;
   .sbt-evasion-word > span { animation: none; }
 }
 
-.sbt-evasion-card .sbe-target-row { flex-wrap: wrap; }
-.sbt-evasion-card .sbt-evasion-note { flex-basis: 100%; margin: 0 0 2px 30px; white-space: pre-wrap; }
+.sbt-evasion-card .sbt-evasion-note { margin: 0 6px 4px 36px; white-space: pre-wrap; }
+.sbt-evasion-targets > summary {
+  cursor: pointer;
+  font-weight: 700;
+  margin: .25rem 0;
+}

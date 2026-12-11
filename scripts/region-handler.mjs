@@ -56,7 +56,8 @@ export async function placeTemplate(itemOrUuid, shapeKey = null, {castContext, c
     && (activated || !item.actor || source.actor?.uuid === item.actor.uuid) ? source : null;
   if (card?.flags?.["swade-better-combat"]?.activatedPower && !token) return ui.notifications.warn("View the activated power’s source token before placing its template.");
   const templateFlags = {chatMessageId, ...(token ? {placement: {tokenId: token.id}} : {})};
-  if (chatMessageId || token || shape.type === "ring" || chooseCastShape || (castContext || castChoices) && hasCastOptions(automation)) {
+  if (chatMessageId || token || shape.type === "ring" || chooseCastShape || (castContext || castChoices) && hasCastOptions(automation)
+    || game.modules.get("swade-better-setting")?.api?.fantasyTemplateAutomation?.(item)) {
     return canvas.regions.placeRegion({
       name: shape.label, color: game.user.color, levels: [canvas.level.id], visibility: CONST.REGION_VISIBILITY.ALWAYS,
       shapes: [templateShapeData(shape, canvas.grid)],
@@ -82,9 +83,10 @@ export async function applyRegionAutomation(region, item, userId = game.user.id)
     const messageId = region.getFlag(MODULE_ID, "chatMessageId");
     const user = game.users.get(userId);
     if (!messageId || !user || !item.testUserPermission(user, "LIMITED")) return;
-    const {actor} = placementSource(region, item, user);
+    const {actor, token: placer} = placementSource(region, item, user);
     const areaTokens = placementTokens(region).filter(token => !token.hidden || token.testUserPermission(user, "OWNER"));
     await addPlacementTargetsToMessage(messageId, [], user, item, actor, {areaTokens});
+    await postPlacementEvasion({region, item, caster: actor, placer, user, messageId, tokens: areaTokens, behaviors: []});
     return;
   }
   initializing.add(region.uuid);
