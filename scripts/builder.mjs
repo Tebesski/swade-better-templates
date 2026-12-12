@@ -356,7 +356,7 @@ export class BetterTemplatesBuilder extends Base {
         : input(path, value, f.type === "color" ? "color" : "text", `${attrs} ${effectReference ? "data-effect-reference" : ""}`);
       content = `<div class="sbt-field-input">${effectReference ? `<img class="sbt-effect-preview" alt="" hidden>` : ""}${editor}${f.type === "audio" ? action("file", "fa-folder-open", sbsI18n("swade-better-templates.UI.Browsesound_3012b3fb73"), sbsI18n("swade-better-templates.UI.datafield_a8f291e058", {p0: (f.key)})) : ""}${kind === "trait" && entry ? action("pickTrait", "fa-list", sbsI18n("swade-better-templates.UI.Browseattributesandskills_fb246b13d7"), sbsI18n("swade-better-templates.UI.datafield_a8f291e058", {p0: (f.key)})) : ""}${entry && [sbsI18n("swade-better-templates.UI.addEffect_48fe869136"), sbsI18n("swade-better-templates.UI.removeEffect_85ddab60cc")].includes(entry.type) && [sbsI18n("swade-better-templates.UI.effectUuid_7370e4889b"), "effect"].includes(f.key) ? `<button type="button" data-action="pickEffect" title="${sbsI18nAttribute("swade-better-templates.UI.BrowseSWADEandBetterEffects_2c82339527")}"><i class="fa-solid fa-list"></i> ${sbsI18n("swade-better-templates.UI.Browseeffects_109de40dc0")}</button>` : ""}</div>`;
     }
-    return `<div class="sbt-field"><label>${E(f.label)}</label>${content}</div>`;
+    return `<div class="sbt-field"><label>${E(f.label)}</label>${content}${f.hint ? `<p class="sbt-field-hint">${E(sbsI18n(f.hint))}</p>` : ""}</div>`;
   }
   async handleAction(name, _event, target) {
     this.capture();

@@ -49,7 +49,9 @@ test("recipient rolls captured damage once with targets and flags and cleans up 
   globalThis.ChatMessage = {getSpeaker: context => context};
   globalThis.canvas = {ready: true, scene: {id: "scene"}, tokens: {setTargets: ids => assert.deepEqual(ids, ["victim"])}};
   const data = {regionUuid: "region", actorUuid: "actor", tokenUuid: "caster", targetUuids: ["victim"],
-    roll: {formula: "2d6x"}, flags: {swade: {targets: [{uuid: "victim"}]}}, title: "Damage", flavor: "Field"};
+    roll: {formula: "2d6x"}, flags: {swade: {targets: [{uuid: "victim"}]},
+      "swade-better-templates": {opposedRolls: [{castMessageId: "cast", targetUuids: ["victim"]}]}},
+    title: "Damage", flavor: "Field"};
   globalThis.game = {user: {id: "player", isGM: false}, modules: new Map(), swade: {RollDialog: {asPromise: async ctx => {
     dialogs++;
     assert.equal(ctx.actor, actor);

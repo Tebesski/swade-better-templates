@@ -62,6 +62,10 @@ export function defaultAutomation(item = null) {
 }
 const field = (key, label, type = sbsI18n("swade-better-templates.UI.text_982d9e3eb9"), value = "", extra = {}) => ({key, label, type, default: value, ...extra});
 export const CATALOG = [
+  {type: "opposedRoll", get label() { return sbsI18n("swade-better-templates.Opposition.Label"); }, icon: "fa-dice", placementOnly: true, fields: [
+    field("tn", sbsI18n("swade-better-templates.UI.Targetnumber_7edd3afa64"), "text", "@casting-trait",
+      {optional: true, hint: "swade-better-templates.Opposition.TargetNumberHint"})
+  ]},
   {type: "evasion", get label() { return sbsI18n("swade-better-templates.Evasion.Action"); }, icon: "fa-person-running", placementOnly: true, fields: [
     field("trait", sbsI18n("swade-better-templates.Evasion.Trait"), "trait", "agility"),
     field("modifier", sbsI18n("swade-better-templates.Evasion.Modifier"), "number", -2),

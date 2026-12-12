@@ -1,17 +1,18 @@
 import {t as sbsI18n} from "./i18n.mjs";
-import {MODULE_ID, FLAG_SCOPE, SHAPES, readCastAutomation, readRegionAutomation, clone, durationSeconds, combatExpiry, combatHasExpired, escapeHTML as E} from "./data.mjs";
+import {MODULE_ID, EFFECTS_ID, FLAG_SCOPE, SHAPES, readCastAutomation, readRegionAutomation, clone, durationSeconds, combatExpiry, combatHasExpired, escapeHTML as E} from "./data.mjs";
 import {automationBehavior, buildBehaviorData, cleanupRegionEffects, initializeInsideTokens, isActiveGM, runtimeAutomation, stopRegionSounds, dispatchRegionEvent, playPlacementSounds} from "./runtime.mjs";
 import {fittedLights, placementDistance, regionBounds, regionCenter, regionOutline} from "./geometry.mjs";
 import {numericFormula} from "./formulas.mjs";
 import {registerPlacementPreview, templateAppearance} from "./placement.mjs";
 import {placementTokens, selectPlacementTokens} from "./cover.mjs";
-import {addPlacementTargetsToMessage, matchesActivatedPower} from "./chat-targets.mjs";
+import {addPlacementTargetsToMessage, canUsePlacementCard, matchesActivatedPower} from "./chat-targets.mjs";
 import {attachmentCandidate, registerSmallBlastContainment} from "./token-area.mjs";
 import {hasActivePowerTimer, linkedPowerTimer, registerPowerMaintenance} from "./power-maintenance.mjs";
 import {combatIncludesScene} from "./turn-triggers.mjs";
 import {hasCastOptions, resolveCastOptions, templateShapeData} from "./variants.mjs";
 import {eligiblePlacementTargets} from "./targets.mjs";
 import {postPlacementEvasion} from "./evasion.mjs";
+import {placementOpposition, postStandaloneOpposition} from "./opposition.mjs";
 
 const deleting = new Set(), initializing = new Set(), syncing = new Map();
 const initializationDone = new Map();
@@ -160,9 +161,17 @@ export async function applyRegionAutomation(region, item, userId = game.user.id,
     }
     if (messageId && affected.length) await addPlacementTargetsToMessage(messageId, selectedPlacementTokens, user, item, actor, {areaTokens: affected});
     await postPlacementEvasion({region, item, caster: actor, placer: placerToken, user, messageId, tokens: inside, behaviors: automation.behaviors});
+    const resolveCast = game.modules.get(EFFECTS_ID)?.api?.castingTraitOpposition;
+    let opposedRolls = [];
+    if (resolveCast && automation.behaviors.some(entry => entry.enabled && entry.type === "opposedRoll")) {
+      const cast = game.messages.get(messageId);
+      const sourceId = canUsePlacementCard(cast, user, item, actor) && resolveCast(cast) ? messageId : null;
+      opposedRolls = placementOpposition(automation.behaviors, inside, placerToken, sourceId);
+    }
     await initializeInsideTokens(region);
     await Promise.all([playPlacementSounds(region, inside, actor, placerToken),
-      ...inside.map(token => dispatchRegionEvent(region, {name: sbsI18n("swade-better-templates.UI.onPlace_76085f67e6"), data: {token}}))]);
+      postStandaloneOpposition(opposedRolls, inside, automation.behaviors, region, actor, placerToken),
+      ...inside.map(token => dispatchRegionEvent(region, {name: sbsI18n("swade-better-templates.UI.onPlace_76085f67e6"), data: {token, opposedRolls}}))]);
     if (removeOnPlacement) await deleteManagedRegion(region.uuid, {skipInitialization: true});
     const damageOnPlacement = inside.length && automation.behaviors.some(entry => entry.enabled && entry.type === "rollDamage" && entry.triggers.includes("onPlace"));
     if (automation.selectTokensOnPlacement !== false && (removeOnPlacement || damageOnPlacement)) {

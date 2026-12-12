@@ -12,6 +12,7 @@ import {handleDamageDialog, requestDamageDialog} from "./damage-dialog.mjs";
 import {targetMatches} from "./targets.mjs";
 import {registerEvasionHooks} from "./evasion.mjs";
 import {AREA_EFFECT_FLAG, registerProneDamage} from "./prone-damage.mjs";
+import {oppositionForTargets} from "./opposition.mjs";
 
 const queues = new Map();
 const actorQueues = new Map();
@@ -346,8 +347,11 @@ export async function executeBehavior(entry, context) {
     const api = effectsAPI();
     const card = event.name === "onPlace" && game.messages.get(region.getFlag(MODULE_ID, "chatMessageId"));
     const owner = game.users.get(model.ownerId);
+    const opposedRolls = entry.type === "rollDamage" && oppositionForTargets(event.data?.opposedRolls ?? [], targetUuids);
+    if (opposedRolls?.length) flags[MODULE_ID].opposedRolls = opposedRolls;
     // Keeping a private damage rule on a public cast card would expose its result.
-    const inline = !!(api?.saveTemplateDamage && card?.isContentVisible && canUsePlacementCard(card, owner, item, sourceActor)
+    // An explicit response belongs on the damage card created by this placement.
+    const inline = !!(!opposedRolls?.length && api?.saveTemplateDamage && card?.isContentVisible && canUsePlacementCard(card, owner, item, sourceActor)
       && messageMode(s.rollMode) === "public");
     if (entry.type === "rollDamage") {
       if (entry.damageAdjustments?.length) flags[MODULE_ID].damageAdjustments = entry.damageAdjustments;
