@@ -381,7 +381,11 @@ export async function executeBehavior(entry, context) {
   if (entry.type === "playSound") return playRegionSound(region, entry, sourceActor);
   if (entry.type === "executeMacro" || entry.type === "executeScript") {
     if (!await codeTrusted(entry)) throw new Error(sbsI18n("swade-better-templates.UI.AGMmustsavethisscript_cd45e84a41"));
-    if (entry.type === "executeMacro") { const macro = await fromUuid(s.macroUuid); if (!macro || macro.documentName !== "Macro") throw new Error(sbsI18n("swade-better-templates.UI.Macronotfound_27465943e4")); return macro.execute({token: token.object ?? token, actor, region, item, event, choice: context.choice}); }
+    if (entry.type === "executeMacro") {
+      const macro = await fromUuid(s.macroUuid);
+      if (!macro || macro.documentName !== "Macro") throw new Error(sbsI18n("swade-better-templates.UI.Macronotfound_27465943e4"));
+      return macro.execute({token: token.object ?? token, actor, region, item, event, choice: context.choice}, {promptApproval: true});
+    }
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
     return new AsyncFunction("token", "actor", "region", "item", "event", "choice", s.script)(token.object ?? token, actor, region, item, event, context.choice);
   }

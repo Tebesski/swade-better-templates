@@ -2,8 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {CATALOG, SHAPES, defaultAutomation, defaultBehavior, durationSeconds, itemTemplatePath, mergeModifierDraft, normalizeAutomation, exportAutomation, importAutomation, trackerEntryVisible, combatExpiry, combatHasExpired, setPath} from "../scripts/data.mjs";
 import {expandTraitFormula, formulaResult, numericFormula} from "../scripts/formulas.mjs";
-import {distanceInInches} from "../scripts/geometry.mjs";
+import {distanceInInches, placementDistance} from "../scripts/geometry.mjs";
 import {castDefaults, hasTemplateReplacements, projectCastDamage, projectCastTemplates, resolveCastOptions, templateShapeData} from "../scripts/variants.mjs";
+
+test("placement range measures to the native grid shape origin", () => {
+  const region = {parent: {grid: {distance: 1, size: 100}}, shapes: [{type: "grid", origin: {x: 350, y: 50}}]};
+  assert.equal(placementDistance(region, {getCenterPoint: () => ({x: 50, y: 50})}), 3);
+});
 
 test("plain dice and validation formulas do not read actor skills", () => {
   const actor = {get items() { throw new Error("Unexpected skill lookup"); }};

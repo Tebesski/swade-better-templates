@@ -71,6 +71,7 @@ export function castTemplateControls(item, message, castContext, card, rollDamag
         if (!item.actor.isOwner || item.actor.items.get(item.id) !== item) return;
         if (!selected && templateDamage && automation.raises.length && !await choose()) return;
         const modifiers = castDamageModifiers(item, resolve());
+        powers?.prepareCastDamageModifiers?.(item, message, action, modifiers);
         if (rollDamage) await rollDamage(action, modifiers);
         else await game.swade.itemChatCardHelper.handleAction(item, item.actor, action, {additionalMods: modifiers});
       }));

@@ -1,4 +1,6 @@
 {
+  "swade-better-templates.GridRegion.Apply": "Apply Better Templates Automation",
+  "swade-better-templates.GridRegion.Confirm": "The template will use the region’s current shape and run its placement behaviors. A timed template will remove the region when it expires.",
   "swade-better-templates.ProneAreaDamage": "Prone (Area Effect)",
   "swade-better-templates.Evasion.Action": "Evasion",
   "swade-better-templates.Evasion.Trait": "Evasion trait",

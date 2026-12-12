@@ -76,7 +76,14 @@ function regionAutomation(automation, region, item, actor) {
   }
   return resolved.automation;
 }
-export async function applyRegionAutomation(region, item, userId = game.user.id) {
+export function canAutomateGridRegion(region) {
+  return !!(isActiveGM() && region?.documentName === "Region" && !region.pack && region.parent.regions.has(region.id)
+    && !region.getFlag(MODULE_ID, "managed") && !automationBehavior(region)
+    && region.shapes.some(shape => shape.type === "grid" && !shape.hole && !shape.isEmpty));
+}
+
+export async function applyRegionAutomation(region, item, userId = game.user.id, {existingGrid = false} = {}) {
+  if (existingGrid && !canAutomateGridRegion(region)) return;
   if (!isActiveGM() || initializing.has(region.uuid) || region.getFlag(MODULE_ID, "managed")?.initialized || automationBehavior(region)) return;
   const saved = readRegionAutomation(item, region.getFlag(MODULE_ID, "cast"));
   if (!saved?.enabled) {
@@ -92,6 +99,7 @@ export async function applyRegionAutomation(region, item, userId = game.user.id)
   initializing.add(region.uuid);
   let finish;
   initializationDone.set(region.uuid, new Promise(resolve => { finish = resolve; }));
+  let restore;
   try {
     const scene = region.parent, user = game.users.get(userId);
     if (!user || !item.testUserPermission(user, "LIMITED")) return;
@@ -127,6 +135,11 @@ export async function applyRegionAutomation(region, item, userId = game.user.id)
     if (automation.wallRestriction.enabled) update.restriction = automation.wallRestriction;
     if (automation.advanced.enabled) Object.assign(update, {color: automation.advanced.color, visibility: automation.advanced.visibility, highlightMode: automation.advanced.highlightMode, displayMeasurements: automation.advanced.displayMeasurements});
     if (automation.wallRestriction.enabled && region.levels.size !== 1) update.levels = [placerToken?.level ?? scene.levels.contents[0]?.id].filter(Boolean);
+    if (existingGrid) {
+      const fields = Object.keys(update).filter(key => !key.startsWith("flags."));
+      const original = region.toObject();
+      restore = Object.fromEntries([...fields, "attachment"].map(key => [key, original[key]]));
+    }
     await region.update(update);
     const behaviors = buildBehaviorData(automation, {itemUuid: item.uuid, placerTokenUuid: placerToken?.uuid ?? "", ownerId: userId, actor});
     if (behaviors.length) await region.createEmbeddedDocuments("RegionBehavior", behaviors);
@@ -137,12 +150,15 @@ export async function applyRegionAutomation(region, item, userId = game.user.id)
       ? placementTokens(region) : [];
     const eligible = messageId || automation.selectTokensOnPlacement !== false
       ? eligiblePlacementTargets(inside, automation.behaviors, placerToken).filter(token => !token.hidden || token.testUserPermission(user, "OWNER")) : [];
-    const selectedPlacementTokens = automation.selectTokensOnPlacement !== false ? eligible : [];
+    const selection = {targets:eligible};
+    Hooks.callAll("swadeBetterTemplatesFilterPlacementTargets",item,game.messages.get(messageId),selection);
+    const affected = eligible.filter(token=>selection.targets.includes(token));
+    const selectedPlacementTokens = automation.selectTokensOnPlacement !== false ? affected : [];
     const placementTargetIds = selectedPlacementTokens.map(token => token.id);
     if (automation.selectTokensOnPlacement !== false) {
       await selectPlacementTokens(region, user, placementTargetIds);
     }
-    if (messageId && eligible.length) await addPlacementTargetsToMessage(messageId, selectedPlacementTokens, user, item, actor, {areaTokens: eligible});
+    if (messageId && affected.length) await addPlacementTargetsToMessage(messageId, selectedPlacementTokens, user, item, actor, {areaTokens: affected});
     await postPlacementEvasion({region, item, caster: actor, placer: placerToken, user, messageId, tokens: inside, behaviors: automation.behaviors});
     await initializeInsideTokens(region);
     await Promise.all([playPlacementSounds(region, inside, actor, placerToken),
@@ -154,7 +170,7 @@ export async function applyRegionAutomation(region, item, userId = game.user.id)
       await selectPlacementTokens(region, user, placementTargetIds);
     }
     if (removeOnPlacement) return;
-    if (automation.attachable) {
+    if (automation.attachable && !region._source.attachment?.token) {
       const recipient = user.active ? user : game.user;
       const request = {regionUuid: region.uuid};
       const tokenId = recipient.id === game.user.id ? await chooseAttachment(request, {user: game.user})
@@ -169,8 +185,19 @@ export async function applyRegionAutomation(region, item, userId = game.user.id)
     Hooks.callAll(`${MODULE_ID}.regionReady`, region);
   } catch (error) {
     if (!region.parent.regions.has(region.id)) return;
-    // Roll back partial initialization rather than leaving an apparently automated region.
-    await deleteManagedRegion(region.uuid, {skipInitialization: true}).catch(() => {});
+    if (!existingGrid) await deleteManagedRegion(region.uuid, {skipInitialization: true}).catch(() => {});
+    else if (restore) {
+      try {
+        await cleanupRegionEffects(region);
+        await stopRegionSounds(region);
+        await cleanupAttachments(region);
+        const behaviour = automationBehavior(region);
+        if (behaviour) await behaviour.delete();
+        await region.update({...restore, [`flags.${MODULE_ID}.-=managed`]: null});
+      } catch (rollbackError) {
+        throw new AggregateError([error, rollbackError], error.message);
+      }
+    }
     throw error;
   } finally { initializing.delete(region.uuid); initializationDone.delete(region.uuid); finish(); }
 }

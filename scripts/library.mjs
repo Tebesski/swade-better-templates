@@ -81,14 +81,25 @@ export async function saveToCompendium(item) {
   if (result) ui.notifications.info(sbsI18n("swade-better-templates.UI.SavedtoBetterTemplates_f6e4cc711c", {p0: (result.name)}));
   return result;
 }
-export async function chooseCompendiumTemplate() {
+export async function chooseCompendiumTemplate({enabledOnly = false, includeWorld = false, title} = {}) {
   const packs = [...game.packs].filter(p => p.documentName === "Item" && p.visible && !isBasicSwadePack(p) && p.collection !== "world.better-setting-modifiers");
-  const entries = [];
-  for (const pack of packs) {
-    const index = await pack.getIndex({fields: [`flags.${MODULE_ID}.automation`]});
-    for (const item of index) if (item.flags?.[MODULE_ID]?.automation) entries.push({value: `Compendium.${pack.collection}.Item.${item._id}`, name: item.name, img: item.img, group: pack.title});
+  const entries = includeWorld ? game.items.filter(item => item.visible && !item.getFlag(MODULE_ID, "scratch")
+    && item.getFlag(MODULE_ID, "automation")?.enabled).map(item => ({value: item.uuid, name: item.name, img: item.img})) : [];
+  const field = `flags.${MODULE_ID}.automation${enabledOnly ? ".enabled" : ""}`;
+  const results = await Promise.allSettled(packs.map(pack => pack.getIndex({fields: [field]})));
+  for (const [i, pack] of packs.entries()) {
+    const result = results[i];
+    if (result.status === "rejected") {
+      console.warn(`${MODULE_ID} | Could not index ${pack.collection}`, result.reason);
+      continue;
+    }
+    const index = result.value;
+    for (const item of index) {
+      const automation = item.flags?.[MODULE_ID]?.automation;
+      if (automation && (!enabledOnly || automation.enabled)) entries.push({value: pack.getUuid(item._id), name: item.name, img: item.img, group: pack.title});
+    }
   }
-  const selected = await pickFromCatalog(sbsI18n("swade-better-templates.UI.ImportfromTemplatesCompendium_1a37d96cf9"), entries);
+  const selected = await pickFromCatalog(title ?? sbsI18n("swade-better-templates.UI.ImportfromTemplatesCompendium_1a37d96cf9"), entries);
   return selected ? fromUuid(selected.value) : null;
 }
 const libraryActions = {

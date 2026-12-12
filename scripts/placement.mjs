@@ -7,7 +7,10 @@ import {matchesActivatedPower} from "./chat-targets.mjs";
 
 export function templateAppearance(automation, shapes) {
   return {
-    shapes: shapes.map(shape => ({...(shape.toObject?.() ?? shape), gridBased: automation?.advanced.gridBased ?? true})),
+    shapes: shapes.map(shape => {
+      const data = shape.toObject?.() ?? shape;
+      return data.type === "grid" ? data : {...data, gridBased: automation?.advanced.gridBased ?? true};
+    }),
     highlightMode: automation?.advanced.enabled ? automation.advanced.highlightMode : "shapes"
   };
 }

@@ -12,7 +12,8 @@ export function distanceInInches(origin, destination, grid) {
   return Math.floor(Math.hypot(origin.x - destination.x, origin.y - destination.y) * grid.distance / grid.size + 1e-9);
 }
 export function placementDistance(region, token) {
-  const origin = tokenCenter(token), anchor = region.shapes[0];
+  const origin = tokenCenter(token), shape = region.shapes[0];
+  const anchor = shape?.type === "grid" ? shape.origin : shape;
   return anchor ? distanceInInches(origin, anchor, region.parent.grid) : Infinity;
 }
 export function regionOutline(region, segments = 32) {

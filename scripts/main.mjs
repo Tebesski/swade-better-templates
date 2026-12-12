@@ -1,12 +1,12 @@
 import {t as sbsI18n} from "./i18n.mjs";
 import {MODULE_ID, SUPPORTED_TYPES, SHAPES, shapeButtonLabel, itemTemplatePath, itemTemplateSelected, readAutomation, readCastAutomation, defaultAutomation, defaultBehavior, getRingTemplates} from "./data.mjs";
 import {renderLibraryBehaviors, openBuilder, syncBuilderShapes, syncBuilderModifiers} from "./builder.mjs";
-import {TemplatesLibrary, trustAutomation} from "./library.mjs";
+import {TemplatesLibrary, chooseCompendiumTemplate, trustAutomation} from "./library.mjs";
 import {effectCatalog, traitCatalog, flagCatalog, pickEffect} from "./integrations.mjs";
 import {automationBehavior, buildBehaviorData, registerBehaviorModel, registerRuntimeHooks, dispatchRegionEvent, executeBehavior,
   isActiveGM, initializeInsideTokens, cleanupRemovedNotes, runtimeAutomation} from "./runtime.mjs";
 import {coverAgainst, tokenCoverZones} from "./cover.mjs";
-import {applyRegionAutomation, deleteManagedRegion, migrateTokenAttachment, placeTemplate, registerRegionHooks, sweepExpiration} from "./region-handler.mjs";
+import {applyRegionAutomation, canAutomateGridRegion, deleteManagedRegion, migrateTokenAttachment, placeTemplate, registerRegionHooks, sweepExpiration} from "./region-handler.mjs";
 import {restoreTrackedRegions, registerTrackerCleanup} from "./tracker.mjs";
 import {registerTileMasks} from "./tile-mask.mjs";
 import {castTemplateControls, getChatCastOptions, getChatDamagePlan} from "./cast-card.mjs";
@@ -23,6 +23,21 @@ Hooks.once("init", () => {
     deleteManagedRegion, dispatchRegionEvent, sweepExpiration, effectCatalog, traitCatalog, flagCatalog, pickEffect, trustAutomation,
     projectDamageChanges, castDamageModifiers, renderDamageAdjustments, getChatDamagePlan,
     automationBehavior, executeBehavior, runtimeAutomation, coverAgainst, tokenCoverZones});
+});
+
+Hooks.on("getHeaderControlsRegionConfig", (app, controls) => {
+  const region = app.document;
+  if (!canAutomateGridRegion(region)) return;
+  const title = sbsI18n("swade-better-templates.GridRegion.Apply");
+  controls.push({icon: "fa-solid fa-wand-magic-sparkles", label: title, async onClick() {
+    try {
+      const item = await chooseCompendiumTemplate({enabledOnly: true, includeWorld: true, title});
+      if (!item || !canAutomateGridRegion(region)) return;
+      const confirmed = await foundry.applications.api.DialogV2.confirm({window: {title}, rejectClose: false,
+        content: `<p>${sbsI18n("swade-better-templates.GridRegion.Confirm")}</p>`});
+      if (confirmed) await applyRegionAutomation(region, item, game.user.id, {existingGrid: true});
+    } catch (error) { ui.notifications.error(error.message, {console: true}); }
+  }});
 });
 
 function injectBuilder(app, html) {
