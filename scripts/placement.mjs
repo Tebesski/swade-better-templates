@@ -55,6 +55,7 @@ export function registerPlacementPreview(sourceToken) {
       try { cast = resolveCastOptions(automation, selected, {item, actor}); }
       catch (error) { ui.notifications.warn(error.message); return null; }
       automation = cast.automation;
+      Hooks.callAll("swadeBetterTemplatesPrepareCastPlacement",item,automation);
       const shape = SHAPES.find(shape => shape.key === cast.shapeKey);
       let shapes = data.shapes;
       if (shape !== preset || Object.keys(cast.dimensions).length) {
