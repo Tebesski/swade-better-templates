@@ -6,6 +6,8 @@
   "swade-better-templates.ProneAreaDamage": "Prone (Area Effect)",
   "swade-better-templates.Opposition.Label": "Opposed Roll",
   "swade-better-templates.Opposition.TargetNumberHint": "Use @casting-trait for the original casting roll’s total, or enter a whole number.",
+  "swade-better-templates.Opposition.Trait": "Opposed roll trait (optional)",
+  "swade-better-templates.Opposition.TraitHint": "Leave blank to let the defender choose a trait.",
   "swade-better-templates.Evasion.Action": "Evasion",
   "swade-better-templates.Evasion.Trait": "Evasion trait",
   "swade-better-templates.Evasion.Modifier": "Evasion modifier",

@@ -17,7 +17,10 @@ export function placementOpposition(behaviors, tokens, placer, castMessageId) {
       targetUuids.push(token.uuid);
       remaining.delete(token);
     }
-    if (targetUuids.length) requests.push(linked ? {castMessageId, targetUuids} : {targetNumber, targetUuids});
+    if (targetUuids.length) {
+      const trait = entry.system.trait?.trim();
+      requests.push({...(linked ? {castMessageId} : {targetNumber}), targetUuids, ...(trait ? {trait} : {})});
+    }
     if (!remaining.size) break;
   }
   return requests;
