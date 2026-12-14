@@ -39,10 +39,28 @@ test("cover levels and opt-out placement targeting survive export and legacy def
   assert.equal(defaultAutomation().selectTokensOnPlacement, true);
   const behavior = defaultBehavior("addCover");
   assert.deepEqual(behavior.triggers, ["whileWithin"]);
+  assert.equal(behavior.system.alwaysProvidesCover, false);
+  assert.equal(behavior.system.breakCoverWithin, "");
   behavior.system.level = "near-total";
+  behavior.system.alwaysProvidesCover = true;
+  behavior.system.breakCoverWithin = 2;
   const restored = importAutomation(exportAutomation({...defaultAutomation(), selectTokensOnPlacement: false, behaviors: [behavior]}));
   assert.equal(restored.selectTokensOnPlacement, false);
-  assert.equal(restored.behaviors[0].system.level, "near-total");
+  assert.deepEqual(restored.behaviors[0].system, {level: "near-total", alwaysProvidesCover: true, breakCoverWithin: 2});
+});
+
+test("always-on cover applies in both directions, with a per-zone inclusive distance cutoff", () => {
+  const unlimited = {regionUuid: "mist", level: "light", alwaysProvidesCover: true, breakCoverWithin: ""};
+  const limited = {regionUuid: "smoke", level: "heavy", alwaysProvidesCover: true, breakCoverWithin: 2};
+  const ordinary = {regionUuid: "wall", level: "medium"};
+  for (const [from, to] of [[[limited], [limited]], [[limited], []], [[], [limited]]]) {
+    assert.equal(coverAgainst(from, to, 2), null);
+    assert.equal(coverAgainst(from, to, 2.1), limited);
+  }
+  assert.equal(coverAgainst([unlimited], [], 0), unlimited);
+  assert.equal(coverAgainst([limited, unlimited], [], 1), unlimited);
+  assert.equal(coverAgainst([limited], [ordinary], 1), ordinary);
+  assert.equal(coverAgainst([limited], [ordinary], 3), limited);
 });
 
 test("cover lookup during actor preparation uses the available actor without materializing the token", () => {

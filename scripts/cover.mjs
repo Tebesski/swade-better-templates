@@ -1,18 +1,22 @@
 import {MODULE_ID, BEHAVIOR_TYPE} from "./data.mjs";
+import {distanceInInches, tokenCenter} from "./geometry.mjs";
 import {targetMatches} from "./targets.mjs";
 
 export const COVER_LEVELS = Object.freeze({light: {label: "Light", penalty: -2}, medium: {label: "Medium", penalty: -4},
   heavy: {label: "Heavy", penalty: -6}, "near-total": {label: "Near Total", penalty: -8}});
 
-// Compare region identities, not actor identities or cover levels. Overlaps use
-// the strongest applicable cover rather than stacking several cover penalties.
-export function coverAgainst(attackerZones, targetZones) {
+// Ordinary zones protect occupants from attacks across the boundary. Always-on
+// zones protect either side of the attack until the tokens are close enough.
+export function coverAgainst(attackerZones, targetZones, distance = Infinity) {
   const shared = new Set(attackerZones.map(zone => zone.regionUuid));
   let best = null;
   let penalty = 0;
-  for (const zone of targetZones) {
+  const candidates = [...targetZones.filter(zone => zone.alwaysProvidesCover || !shared.has(zone.regionUuid)),
+    ...attackerZones.filter(zone => zone.alwaysProvidesCover)];
+  for (const zone of candidates) {
+    if (zone.alwaysProvidesCover && Number.isFinite(zone.breakCoverWithin) && distance <= zone.breakCoverWithin + 1e-9) continue;
     const value = COVER_LEVELS[zone.level]?.penalty;
-    if (value < penalty && !shared.has(zone.regionUuid)) {
+    if (value < penalty) {
       best = zone;
       penalty = value;
     }
@@ -38,7 +42,10 @@ export function tokenCoverZones(token, actor) {
       for (const entry of behavior.system.automation.behaviors) {
         if (!entry.enabled || entry.type !== "addCover" || !COVER_LEVELS[entry.system.level]) continue;
         if (!targetMatches(entry, token, placer, actor)) continue;
-        zones.push({regionUuid: region.uuid, level: entry.system.level});
+        const {level, alwaysProvidesCover, breakCoverWithin} = entry.system;
+        const zone = {regionUuid: region.uuid, level};
+        if (alwaysProvidesCover) Object.assign(zone, {alwaysProvidesCover, breakCoverWithin});
+        zones.push(zone);
       }
     }
     return zones;
@@ -52,8 +59,12 @@ function sourceToken(actor, supplied) {
 function contextCover(context, target) {
   const attacker = context.tokenUuid ? foundry.utils.fromUuidSync(context.tokenUuid) : null;
   target = target?.document ?? target;
-  if (!attacker || !target || attacker.parent?.id !== target.parent?.id) return null;
-  return coverAgainst(tokenCoverZones(attacker), tokenCoverZones(target));
+  if (!attacker || !target || attacker === target || attacker.parent?.id !== target.parent?.id) return null;
+  const attackerZones = tokenCoverZones(attacker), targetZones = tokenCoverZones(target);
+  const hasCutoff = zone => zone.alwaysProvidesCover && Number.isFinite(zone.breakCoverWithin);
+  const distance = attackerZones.some(hasCutoff) || targetZones.some(hasCutoff)
+    ? distanceInInches(tokenCenter(attacker), tokenCenter(target), target.parent.grid, {roundDown: false}) : Infinity;
+  return coverAgainst(attackerZones, targetZones, distance);
 }
 function isAttack(context) {
   const flags = context.roll ?? [];

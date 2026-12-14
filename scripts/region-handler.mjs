@@ -119,8 +119,12 @@ export async function applyRegionAutomation(region, item, userId = game.user.id,
     if (automation.wallRestriction.enabled) {
       automation.wallRestriction.priority = numericFormula(automation.wallRestriction.priority, actor, {min: 0});
     }
-    for (const entry of automation.behaviors.filter(b => b.enabled && b.type === "attachWalls")) {
-      entry.system.segments = numericFormula(entry.system.segments, actor, {min: 8, max: 128});
+    for (const entry of automation.behaviors) {
+      if (!entry.enabled) continue;
+      if (entry.type === "attachWalls") entry.system.segments = numericFormula(entry.system.segments, actor, {min: 8, max: 128});
+      if (entry.type === "addCover" && entry.system.alwaysProvidesCover && String(entry.system.breakCoverWithin ?? "").trim()) {
+        entry.system.breakCoverWithin = numericFormula(entry.system.breakCoverWithin, actor, {min: 0});
+      }
     }
     const combat = game.combats.find(c => c.started && combatIncludesScene(c, scene.id));
     const schedule = combatExpiry(automation.expiration, combat);

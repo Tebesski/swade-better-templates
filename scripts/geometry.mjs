@@ -8,8 +8,9 @@ export function regionBounds(region) {
 }
 export function regionCenter(region) { const b = regionBounds(region); return {x: b.x + b.width / 2, y: b.y + b.height / 2}; }
 export function tokenCenter(token) { return token.getCenterPoint(token._source); }
-export function distanceInInches(origin, destination, grid) {
-  return Math.floor(Math.hypot(origin.x - destination.x, origin.y - destination.y) * grid.distance / grid.size + 1e-9);
+export function distanceInInches(origin, destination, grid, {roundDown = true} = {}) {
+  const distance = Math.hypot(origin.x - destination.x, origin.y - destination.y) * grid.distance / grid.size;
+  return roundDown ? Math.floor(distance + 1e-9) : distance;
 }
 export function placementDistance(region, token) {
   const origin = tokenCenter(token), shape = region.shapes[0];

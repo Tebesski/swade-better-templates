@@ -50,12 +50,36 @@ try {
       const app = api.openBuilder(item);
       await app.render({force: true});
       results.targetCheckbox = !!app.element.querySelector('[data-path="selectTokensOnPlacement"]:checked');
+      const field = key => app.element.querySelector(`[data-path="behaviors.0.system.${key}"]`);
+      results.coverDefaults = !field("alwaysProvidesCover").checked && !field("breakCoverWithin");
+      field("alwaysProvidesCover").click();
+      await app.render();
+      const cutoff = field("breakCoverWithin");
+      results.coverInput = [cutoff.value, cutoff.placeholder];
+      cutoff.value = "2";
+      await app.save();
       await app.close();
-      await inside.update({x: 1000});
+      await inside.update({x: 1000}, {animate: false});
       await new Promise(resolve => setTimeout(resolve, 150));
       results.afterExit = effects.getFlags(inside).includes("heavy-cover");
       await region.delete();
       results.afterDelete = effects.getFlags(friend).includes("heavy-cover");
+      await inside.update({x: 400}, {animate: false});
+      const [always] = await scene.createEmbeddedDocuments("Region", [{name: `${prefix} always`,
+        shapes: [{type: "circle", x: 500, y: 450, radius: 170}], levels: [scene.levels.contents[0].id], flags: {swade: {origin: item.uuid, preset: "sbt"}}}]);
+      for (let n = 0; n < 100 && !always.getFlag("swade-better-templates", "managed")?.initialized; n++) await new Promise(resolve => setTimeout(resolve, 50));
+      if (!always.getFlag("swade-better-templates", "managed")?.initialized) throw new Error("Always-on cover region failed to initialize");
+      const penaltyBetween = () => [traitAdjustment(attack(inside), outside).value, traitAdjustment(attack(outside), inside).value];
+      results.alwaysFar = penaltyBetween();
+      await outside.update({x: 200}, {animate: false});
+      results.alwaysNear = penaltyBetween();
+      await outside.update({x: 190}, {animate: false});
+      results.alwaysBeyondCutoff = penaltyBetween();
+      const cover = api.automationBehavior(always);
+      await cover.update({"system.automation.behaviors": [{...automation.behaviors[0], system: {...automation.behaviors[0].system, alwaysProvidesCover: true}}]});
+      results.alwaysShared = traitAdjustment(attack(inside), friend).value;
+      await always.delete();
+      await inside.update({x: 1000}, {animate: false});
       automation.expiration.removeOnPlacement = true;
       await item.setFlag("swade-better-templates", "automation", automation);
       await scene.createEmbeddedDocuments("Region", [{name: `${prefix} immediate`,
@@ -76,9 +100,15 @@ try {
   assert.equal(result.outbound, 0);
   assert.equal(result.nonAttack, 0);
   assert.equal(result.targetCheckbox, true);
+  assert.equal(result.coverDefaults, true);
+  assert.deepEqual(result.coverInput, ["", "∞"]);
+  assert.deepEqual(result.alwaysFar, [-6, -6]);
+  assert.deepEqual(result.alwaysNear, [0, 0]);
+  assert.deepEqual(result.alwaysBeyondCutoff, [-6, -6]);
+  assert.equal(result.alwaysShared, -6);
   assert.equal(result.afterExit, false);
   assert.equal(result.afterDelete, false);
   assert.deepEqual(result.immediateTargets, [result.friendId]);
   assert.equal(result.remainingRegions, 0);
-  console.log("Cover and placement targeting passed in Foundry v14, including linked tokens, same-zone attacks, exits and immediate removal.");
+  console.log("Cover and placement targeting passed in Foundry v14, including shared zones, outbound attacks, distance cutoffs, exits and immediate removal.");
 } finally { await browser.close(); }
