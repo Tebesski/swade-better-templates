@@ -26,14 +26,19 @@ try {
     await qa.scene.activate(); await qa.scene.view();
     qa.actor = await Actor.create({name: prefix, type: "character"});
     const automation = {...api.defaultAutomation(), shapes: ["small", "medium", "smallRing"]};
-    [qa.gear, qa.power, qa.weapon, qa.nativeGear] = await qa.actor.createEmbeddedDocuments("Item", [
+    const items = await qa.actor.createEmbeddedDocuments("Item", [
       {name: `${prefix} Gear`, type: "gear", flags: {"swade-better-templates": {automation}}},
       {name: `${prefix} Power`, type: "power", system: {templates: {medium: true, large: true}}},
-      {name: `${prefix} Weapon`, type: "weapon", system: {templates: {small: true}}},
-      {name: `${prefix} Unedited gear`, type: "gear", flags: {"swade-better-templates": {templates: {small: true}}}}
+      {name: `${prefix} Weapon`, type: "weapon", system: {damage: "2d6", actions: {trait: "Fighting"}},
+        flags: {"swade-better-templates": {automation: {...automation, shapes: ["small"]}}}},
+      {name: `${prefix} Unedited gear`, type: "gear", flags: {"swade-better-templates": {templates: {small: true}}}},
+      {name: `${prefix} Ability`, type: "ability", flags: {"swade-better-templates": {automation: {...automation, shapes: ["cone"]}}}}
     ]);
+    [qa.gear, qa.power, qa.weapon, qa.nativeGear, qa.ability] = ["Gear", "Power", "Weapon", "Unedited gear", "Ability"]
+      .map(name => items.find(item => item.name === `${prefix} ${name}`));
+    [qa.skill] = await qa.actor.createEmbeddedDocuments("Item", [{name: "Fighting", type: "skill"}]);
     qa.ids = {};
-    for (const key of ["gear", "power", "weapon", "nativeGear"]) {
+    for (const key of ["gear", "power", "weapon", "nativeGear", "ability"]) {
       const message = await qa[key].show();
       qa.messages.push(message); qa.ids[key] = message.id;
     }
@@ -42,7 +47,8 @@ try {
   const ids = await page.evaluate(() => chatTemplatesQA.ids);
   const card = key => page.locator(`#chat .message[data-message-id="${ids[key]}"]`);
   const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  for (const [key, labels] of [["gear", ["SBT", "MBT", "S Ring"]], ["power", ["MBT", "LBT"]], ["weapon", ["SBT"]], ["nativeGear", ["SBT"]]]) {
+  for (const [key, labels] of [["gear", ["SBT", "MBT", "S Ring"]], ["power", ["MBT", "LBT"]],
+    ["weapon", ["SBT"]], ["nativeGear", ["SBT"]], ["ability", ["Cone"]]]) {
     await card(key).locator(".template-controls").waitFor();
     await settle();
     assert.equal(await card(key).locator(".template-controls").count(), 1, key);
@@ -58,6 +64,14 @@ try {
     }), true, `${key}: buttons fit inside the card controls`);
   }
   console.log("PASS gear, weapon and power cards show one section of named templates, including unedited gear");
+  const abilityBuilder = await page.evaluate(async () => {
+    const sheet = chatTemplatesQA.ability.sheet;
+    await sheet.render({force: true});
+    const available = !!sheet.element.querySelector('.templates .sbt-open-builder');
+    await sheet.close();
+    return available;
+  });
+  assert.equal(abilityBuilder, true, "Ability sheets offer the builder below Possible Templates");
 
   // Reproduce a renderer placing controls outside the native item card.
   await page.evaluate(() => {
@@ -94,11 +108,34 @@ try {
   assert.deepEqual(await hud.locator("button[data-template]").allTextContents(), ["MBT", "LBT"]);
   console.log("PASS asynchronous HUD and Better Setting integration produces one Available Templates section");
 
+  const rollCards = [];
+  for (const [action, name, labels] of [["attack", "weapon", ["SBT"]], ["damage", "weapon", ["SBT"]], ["attribute", "gear", ["SBT", "MBT", "S Ring"]]]) {
+    await page.evaluate(({action, name}) => {
+      const qa = chatTemplatesQA;
+      qa.rolled = null;
+      const item = qa[name];
+      const pending = action === "damage" ? item.rollDamage() : action === "attack" ? qa.actor.rollSkill(qa.skill.id, {item}) : qa.actor.rollAttribute("agility", {item});
+      void pending.then(roll => {
+        qa.rolled = roll?.messageId;
+        if (qa.rolled) qa.messages.push(game.messages.get(qa.rolled));
+      });
+    }, {action, name});
+    await page.locator('.roll-dialog button[type="submit"]:not([name="extra"])').click();
+    const messageId = await page.waitForFunction(() => chatTemplatesQA.rolled).then(handle => handle.jsonValue());
+    await page.waitForFunction(() => !document.querySelector(".roll-dialog"));
+    const rolled = page.locator(`#chat .message[data-message-id="${messageId}"]`);
+    await rolled.locator(".template-controls").waitFor();
+    assert.deepEqual(await rolled.locator("button[data-template]").allTextContents(), labels, action);
+    rollCards.push({messageId, preset: "sbt", card: rolled});
+  }
+  console.log("PASS native weapon attack and damage rolls and gear trait rolls offer their configured templates");
+
   // Capture the placement request without asking the test to interactively place a region.
   await page.evaluate(() => {
     const qa = chatTemplatesQA;
     qa.originalPlace = canvas.regions.placeRegion;
     canvas.regions.placeRegion = async function (data, options) {
+      qa.placementData = data;
       qa.placements.push({preset: data.flags.swade.preset, messageId: data.flags["swade-better-templates"].chatMessageId});
       return null;
     };
@@ -106,9 +143,18 @@ try {
   await card("gear").locator('button[data-template="sbt"]').click();
   await card("power").locator('button[data-template="mbt"]').click();
   await hud.locator('button[data-template="lbt"]').click();
+  for (const {card: rolled} of rollCards) await rolled.locator('button[data-template="sbt"]').click();
   assert.deepEqual(await page.evaluate(() => chatTemplatesQA.placements), [
-    {preset: "sbt", messageId: ids.gear}, {preset: "mbt", messageId: ids.power}, {preset: "lbt", messageId: hudId}
+    {preset: "sbt", messageId: ids.gear}, {preset: "mbt", messageId: ids.power}, {preset: "lbt", messageId: hudId},
+    ...rollCards.map(({preset, messageId}) => ({preset, messageId}))
   ]);
+  await page.evaluate(async () => {
+    const qa = chatTemplatesQA;
+    const [region] = await qa.scene.createEmbeddedDocuments("Region", [qa.placementData]);
+    qa.region = region;
+  });
+  await page.waitForFunction(() => chatTemplatesQA.region.getFlag("swade-better-templates", "managed")?.initialized);
+  assert.equal(await page.evaluate(() => chatTemplatesQA.region.getFlag("swade-better-templates", "managed").itemUuid === chatTemplatesQA.gear.uuid), true);
   console.log("PASS named buttons request their exact shape once and retain originating chat IDs");
   assert.deepEqual(errors, []);
 } finally {

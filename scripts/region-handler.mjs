@@ -108,7 +108,8 @@ export async function applyRegionAutomation(region, item, userId = game.user.id,
     const automation = regionAutomation(saved, region, item, actor);
     if (automation.placementRange.enabled) {
       const max = numericFormula(automation.placementRange.max, actor, {min: 0});
-      if (!placerToken || placementDistance(region, placerToken) > max) {
+      if (!placerToken || placementDistance(region, placerToken) > max
+        && !(item.type === "power" && region.getFlag(MODULE_ID, "placement")?.confirmedOutOfRange === true)) {
         throw new Error(sbsI18n("swade-better-templates.UI.Placewithinoftheplacingtoken_bca757627f", {p0: (max)}));
       }
     }
@@ -434,13 +435,14 @@ export function registerRegionHooks() {
     if (automation.placementRange.enabled) {
       try {
         const max = numericFormula(automation.placementRange.max, actor, {min: 0});
-        if (!token || placementDistance(region, token) > max) {
+        if (!token || placementDistance(region, token) > max
+          && !(item.type === "power" && region.getFlag(MODULE_ID, "placement")?.confirmedOutOfRange === true)) {
           ui.notifications.warn(sbsI18n("swade-better-templates.UI.Placewithinoftheplacingtoken_bca757627f", {p0: (max)}));
           return false;
         }
       } catch (error) { ui.notifications.warn(error.message); return false; }
     }
-    region.updateSource({[`flags.${MODULE_ID}.placement`]: {tokenId: token?.id ?? null, userId}});
+    region.updateSource({[`flags.${MODULE_ID}.placement.tokenId`]: token?.id ?? null, [`flags.${MODULE_ID}.placement.userId`]: userId});
   });
   Hooks.on("createRegion", (region, _options, userId) => {
     trackExpiration(region);

@@ -3,6 +3,7 @@ import {MODULE_ID, readCastAutomation, shapeButtonLabel, shapeTitle} from "./dat
 import {castDefaults, chooseCastOptions, hasCastDamageAdjustments, hasCastOptions, projectCastDamage, projectCastTemplates} from "./variants.mjs";
 import {placeTemplate} from "./region-handler.mjs";
 import {castDamageModifiers, renderDamageAdjustments} from "./damage-chat.mjs";
+import {chatTemplateToken} from "./chat-targets.mjs";
 
 const selections = new WeakMap();
 export const getChatCastOptions = message => selections.get(message) ?? message.getFlag(MODULE_ID, "castOptions");
@@ -110,7 +111,8 @@ export function castTemplateControls(item, message, castContext, card, rollDamag
           const result = projectCastTemplates(automation, choice).find(template => template.baseShape === baseShape);
           if (result?.shape.key !== shape.key) return;
         }
-        await placeTemplate(item, baseShape, {castChoices: choice, chatMessageId: message.id});
+        const source = message.isRoll ? chatTemplateToken(message, item) : null;
+        await placeTemplate(item, baseShape, {castChoices: choice, chatMessageId: message.id, source});
       }));
       nodes.push(button);
     }

@@ -1,12 +1,32 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {addPlacementTargetsToMessage, canUsePlacementCard, matchesActivatedPower, mergePlacementTargets} from "../scripts/chat-targets.mjs";
+import {addPlacementTargetsToMessage, canUsePlacementCard, chatTemplateItem, matchesActivatedPower, mergePlacementTargets} from "../scripts/chat-targets.mjs";
 
 test("placement adds card targets without duplicates or losing existing targets", () => {
   const original = [{uuid: "old", name: "Old", result: "hit"}];
   assert.deepEqual(mergePlacementTargets(original, [{uuid: "old", name: "Updated"}, {uuid: "new", name: "New"}]),
     [{uuid: "old", name: "Updated", result: "hit"}, {uuid: "new", name: "New"}]);
   assert.equal(original[0].name, "Old");
+});
+
+test("roll cards resolve their weapon or gear from native, companion, and legacy metadata", () => {
+  const previousGame = globalThis.game, previousFoundry = globalThis.foundry;
+  const item = {uuid: "Actor.A.Item.W", documentName: "Item", type: "weapon"};
+  const token = {actor: {items: new Map([["W", item]])}};
+  globalThis.game = {scenes: new Map([["S", {tokens: new Map([["T", token]])}]]), actors: new Map()};
+  globalThis.foundry = {utils: {fromUuidSync: uuid => uuid === item.uuid ? item : null}};
+  try {
+    const sources = [
+      {"swade-better-templates": {rollItemUuid: item.uuid}},
+      {"swade-better-combat": {attack: {itemUuid: item.uuid}}},
+      {"swade-better-effects": {context: {itemUuid: item.uuid}}},
+      {"swade-hud": {weaponOptions: {itemUuid: item.uuid}}},
+      {"swade-tools": {itemroll: "W", usetoken: "T"}}
+    ];
+    for (const flags of sources) assert.equal(chatTemplateItem({flags: {swade: {item: "W"}, ...flags}, speaker: {scene: "S"}}), item);
+    assert.equal(chatTemplateItem({significantRoll: {options: {"swade-better-effects": {itemUuid: item.uuid}}}}), item);
+    assert.equal(chatTemplateItem({flags: {...sources[2], "swade-better-templates": {regionUuid: "Region.R"}}}), null);
+  } finally { globalThis.game = previousGame; globalThis.foundry = previousFoundry; }
 });
 
 test("GM-issued placement offers authorize only the linked template and actor", () => {

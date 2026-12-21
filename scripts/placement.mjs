@@ -1,7 +1,7 @@
 import {t as sbsI18n} from "./i18n.mjs";
 import {MODULE_ID, SHAPES, readCastAutomation} from "./data.mjs";
 import {numericFormula} from "./formulas.mjs";
-import {distanceInInches, tokenCenter} from "./geometry.mjs";
+import {distanceInInches, placementDistance, tokenCenter} from "./geometry.mjs";
 import {chooseCastOptions, hasCastOptions, resolveCastOptions, templateShapeData} from "./variants.mjs";
 import {matchesActivatedPower} from "./chat-targets.mjs";
 
@@ -111,14 +111,25 @@ export function registerPlacementPreview(sourceToken) {
           label.position.set((start.x + end.x) / 2 + 8, (start.y + end.y) / 2 - 18);
         },
         preConfirm(args) {
-          if (distance(args.shape) > max) {
+          if (item.type !== "power" && distance(args.shape) > max) {
             ui.notifications.warn(sbsI18n("swade-better-templates.UI.Placewithinoftheplacingtoken_bca757627f", {p0: (max)}));
             return false;
           }
           return options.preConfirm?.(args);
         },
-        preCommit(documents) {
-          documents[0].updateSource({color: preview.color});
+        async preCommit(documents) {
+          const [region] = documents;
+          if (item.type === "power" && placementDistance(region, token) > max) {
+            const proceed = await foundry.applications.api.DialogV2.confirm({
+              window: {title: sbsI18n("swade-better-templates.UI.PowerOutOfRange")},
+              content: `<p>${sbsI18n("swade-better-templates.UI.ContinuePowerOutOfRange", {p0: max})}</p>`,
+              yes: {label: sbsI18n("swade-better-templates.UI.PlaceAnyway")},
+              rejectClose: false
+            });
+            if (!proceed || !canvas.ready || canvas.scene !== token.parent) return false;
+            region.updateSource({[`flags.${MODULE_ID}.placement.confirmedOutOfRange`]: true});
+          }
+          region.updateSource({color: preview.color});
           return options.preCommit?.(documents);
         }
       });

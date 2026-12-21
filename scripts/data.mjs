@@ -35,7 +35,7 @@ export function movementTypes() {
 }
 export function itemTemplatePath(item, shape) {
   if (item?.system?.templates && shape.type !== "ring") return `system.templates.${shape.key}`;
-  if (item?.system?.templates || item?.type === "gear") return `flags.${MODULE_ID}.templates.${shape.key}`;
+  if (item?.system?.templates || SUPPORTED_TYPES.has(item?.type)) return `flags.${MODULE_ID}.templates.${shape.key}`;
   return null;
 }
 export function itemTemplateSelected(item, shape) {

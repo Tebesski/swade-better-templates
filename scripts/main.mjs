@@ -13,11 +13,13 @@ import {castTemplateControls, getChatCastOptions, getChatDamagePlan} from "./cas
 import {projectDamageChanges} from "./variants.mjs";
 import {castDamageModifiers, renderDamageAdjustments} from "./damage-chat.mjs";
 import {restorePowerTimerLink} from "./power-maintenance.mjs";
+import {chatTemplateItem, chatTemplateToken, registerRollTemplateSource} from "./chat-targets.mjs";
 
 Hooks.once("init", () => {
   game.settings.register(MODULE_ID, "trustedCode", {scope: "world", config: false, type: Array, default: []});
   game.settings.registerMenu(MODULE_ID, "templates", {name: sbsI18n("swade-better-templates.UI.TemplatesCompendium_ae202721b5"), label: sbsI18n("swade-better-templates.UI.OpenBetterTemplates_73d6b90b63"), hint: sbsI18n("swade-better-templates.UI.BrowseandplacereusableSWADEtemplate_c15b9a5785"), icon: "fa-solid fa-book-open", type: TemplatesLibrary, restricted: false});
   registerBehaviorModel(); registerRuntimeHooks(); registerRegionHooks(); registerTrackerCleanup(); registerTileMasks();
+  registerRollTemplateSource();
   game.modules.get(MODULE_ID).api = Object.freeze({openBuilder, renderLibraryBehaviors, openTemplates: () => new TemplatesLibrary().render({force: true}),
     readAutomation, readCastAutomation, defaultAutomation, defaultBehavior, buildBehaviorData, placeTemplate, getRingTemplates, castTemplateControls, getChatCastOptions, applyRegionAutomation,
     deleteManagedRegion, dispatchRegionEvent, sweepExpiration, effectCatalog, traitCatalog, flagCatalog, pickEffect, trustAutomation,
@@ -47,8 +49,8 @@ function injectBuilder(app, html) {
   if (!root || root.querySelector(".sbt-open-builder")) return;
   let templates = root.querySelector(".templates");
   const nativeOptions = !!templates;
-  // Gear sheets in SWADE 6 omit Possible Templates.
-  if (!templates && item.type === "gear") {
+  // Items with no native template fields store their choices in module flags.
+  if (!templates) {
     const anchor = root.querySelector('section[data-tab="properties"]');
     if (anchor) {
       templates = document.createElement("div"); templates.className = "templates";
@@ -159,13 +161,11 @@ Hooks.on("renderChatMessageHTML", (message, html) => {
   const card = html.querySelector(".swade.item-card[data-item-uuid]");
   const cast = game.modules.get("swade-better-powers")?.api?.getCastContext?.(message);
   const hudCard = game.modules.get("swade-hud")?.active && message.flags?.["swade-hud"]?.powerCast;
-  const itemUuid = message.getFlag("swade", "item") ?? message.getFlag("swade", "itemUuid")
-    ?? html.querySelector("[data-item-uuid]")?.dataset.itemUuid ?? cast?.itemUuid ?? hudCard?.itemUuid;
-  if (!itemUuid) return;
-  const item = foundry.utils.fromUuidSync(itemUuid);
   const previousHandler = chatTemplateHandlers.get(html);
   if (previousHandler) html.removeEventListener("click", previousHandler, {capture: true});
   chatTemplateHandlers.delete(html);
+  const item = chatTemplateItem(message, {cardItemUuid: html.querySelector("[data-item-uuid]")?.dataset.itemUuid, castItemUuid: cast?.itemUuid});
+  if (!item) return;
   if (item && readAutomation(item).enabled && (game.user.isGM || message.isAuthor || item.actor?.isOwner)) {
     const handler = event => {
       const button = event.target.closest("button[data-template]");
@@ -173,7 +173,8 @@ Hooks.on("renderChatMessageHTML", (message, html) => {
       const shape = SHAPES.find(entry => entry.preset === button.dataset.template);
       if (!shape) return;
       event.preventDefault(); event.stopImmediatePropagation();
-      placeTemplate(item, shape.key, {castContext: cast, chatMessageId: message.id}).catch(error => ui.notifications.error(error.message));
+      const source = message.isRoll ? chatTemplateToken(message, item) : null;
+      placeTemplate(item, shape.key, {castContext: cast, chatMessageId: message.id, source}).catch(error => ui.notifications.error(error.message));
     };
     html.addEventListener("click", handler, {capture: true});
     chatTemplateHandlers.set(html, handler);
