@@ -51,10 +51,11 @@ export function syncBuilderShapes(item) {
   app.draft.shapes = shapes;
   void app.render();
 }
-export function syncBuilderModifiers(item) {
+export function syncBuilderAutomation(item) {
   const app = opened.get(item.uuid);
   if (!app?.rendered || app.dirty) return;
   app.draft = readAutomation(item);
+  app.savedEnabled = app.draft.enabled;
   app.savedModifiers = clone(app.draft.modifiers);
   app.savedRaises = clone(app.draft.raises);
   void app.render();
@@ -63,7 +64,7 @@ Hooks.on("controlToken", () => {
   for (const app of opened.values()) if (app.rendered && !app.item.actor) app.refreshFormulaPreviews();
 });
 export class BetterTemplatesBuilder extends Base {
-  constructor(item) { super(); this.item = item; this.draft = readAutomation(item); this.savedModifiers = clone(this.draft.modifiers); this.savedRaises = clone(this.draft.raises); this.accordions = new Set(); this.openBehaviors = new Set(); this.dirty = false; }
+  constructor(item) { super(); this.item = item; this.draft = readAutomation(item); this.savedEnabled = this.draft.enabled; this.savedModifiers = clone(this.draft.modifiers); this.savedRaises = clone(this.draft.raises); this.accordions = new Set(); this.openBehaviors = new Set(); this.dirty = false; }
   static DEFAULT_OPTIONS = {tag: "form", classes: ["sbt-builder"], position: {width: 680, height: 780}, window: {get title() { return sbsI18n("swade-better-templates.UI.BetterTemplates_65121bcf28"); }, icon: "fa-solid fa-wand-magic-sparkles", resizable: true},
     form: {closeOnSubmit: false, handler: async function () { await this.save(); }},
     actions: Object.fromEntries(["save", sbsI18n("swade-better-templates.UI.saveClose_50168fd54c"), "place", "export", "import", sbsI18n("swade-better-templates.UI.saveCompendium_9810208f98"), sbsI18n("swade-better-templates.UI.importCompendium_037d9a7fd8"), sbsI18n("swade-better-templates.UI.saveModifierToLibrary_a5bd901bc1"), "accordion", sbsI18n("swade-better-templates.UI.addBehavior_1e1a521a96"), sbsI18n("swade-better-templates.UI.collapseBehavior_609defe2fa"), sbsI18n("swade-better-templates.UI.deleteBehavior_0bc8af0d8b"), sbsI18n("swade-better-templates.UI.duplicateBehavior_9c8cc1bece"), sbsI18n("swade-better-templates.UI.moveUp_20556c93c6"), sbsI18n("swade-better-templates.UI.moveDown_c26d9d6362"), sbsI18n("swade-better-templates.UI.pickEffect_fae754cf29"), sbsI18n("swade-better-templates.UI.pickTrait_112673573b"), sbsI18n("swade-better-templates.UI.pickRestriction_d7e8df0b1b"), sbsI18n("swade-better-templates.UI.removeRestriction_f25ad6e509"), sbsI18n("swade-better-templates.UI.configureRequest_a6d4414cc4"), "aegis", sbsI18n("swade-better-templates.UI.deleteEffect_52f05a15a7"), sbsI18n("swade-better-templates.UI.editEffect_697e357d69"), "file", "configure", sbsI18n("swade-better-templates.UI.addVariant_8c7d33f3d2"), sbsI18n("swade-better-templates.UI.deleteVariant_177c3e6bb4"), sbsI18n("swade-better-templates.UI.deleteLegacyChange_376e6b4b46"), sbsI18n("swade-better-templates.UI.addModifierOption_b778584715"), sbsI18n("swade-better-templates.UI.deleteCostOption_69108ff609")].map(name => [name, async function (event, target) {
@@ -73,6 +74,8 @@ export class BetterTemplatesBuilder extends Base {
   get title() { return `Better Templates: ${this.item.name}${this.dirty ? " *" : ""}`; }
   get setting() { return game.modules.get("swade-better-setting")?.api; }
   get isLibraryEditor() { return false; }
+  get lockableAutomation() { return !this.isLibraryEditor && this.item.type === "power"; }
+  get automationLocked() { return this.lockableAutomation && !this.draft.enabled; }
   get formulaActor() { return this.item.actor ?? (canvas.ready ? sourceToken(this.item, canvas.scene)?.actor : null); }
   async _prepareContext() {
     return {content: this.renderContent()};
@@ -81,8 +84,22 @@ export class BetterTemplatesBuilder extends Base {
     super._onRender(context, options);
     this.bindEditor(this.element.querySelector(".sbt-tab"));
   }
+  updateAutomationLock(body) {
+    body.querySelector(".sbt-builder-settings").inert = this.automationLocked;
+    body.querySelector('[data-action="place"]').disabled = this.automationLocked;
+    for (const button of body.querySelectorAll('[data-action="save"], [data-action="saveClose"]')) {
+      button.disabled = this.automationLocked && this.draft.enabled === this.savedEnabled;
+    }
+  }
   bindEditor(body) {
     body.addEventListener("change", event => {
+      if (this.lockableAutomation && event.target.matches('[data-path="enabled"]')) {
+        this.draft.enabled = event.target.checked;
+        this.dirty = true;
+        this.updateAutomationLock(body);
+        return;
+      }
+      if (this.automationLocked) return;
       if (!event.target.matches("[data-path], [data-shape], [data-trigger], [data-movement]")) return;
       try {
         this.capture(); this.dirty = true;
@@ -107,22 +124,26 @@ export class BetterTemplatesBuilder extends Base {
       } catch (error) { ui.notifications.error(error.message); }
     });
     body.addEventListener("input", event => {
+      if (this.automationLocked) return;
       if (event.target.closest?.("[data-path]")) this.dirty = true;
       if (event.target.matches("[data-formula-preview]")) this.refreshFormulaPreview(event.target, this.formulaActor);
     });
     const canImportModifiers = !this.isLibraryEditor && this.item.type === "power";
     body.addEventListener("dragstart", event => {
+      if (this.automationLocked) return;
       const handle = event.target.closest("[data-sbt-modifier-drag]");
       if (handle) this.setting.writeModifierDrag(event, "power", handle.dataset.sbtModifierDrag, this.item.uuid);
     });
     body.addEventListener("dragover", event => {
-      if (canImportModifiers && this.setting.hasModifierDrag(event)) {
+      if (this.automationLocked) return;
+      if (canImportModifiers && this.setting?.hasModifierDrag(event)) {
         event.preventDefault();
         event.dataTransfer.dropEffect = "copy";
       } else if (event.target.closest('[data-kind="uuid"], [data-kind="trait"], [data-kind="flags"]')) event.preventDefault();
     });
     body.addEventListener("drop", async event => {
-      if (canImportModifiers && this.setting.hasModifierDrag(event)) {
+      if (this.automationLocked) return;
+      if (canImportModifiers && this.setting?.hasModifierDrag(event)) {
         event.preventDefault();
         const drop = this.setting.readModifierDrag(event);
         if (drop?.source !== "library" || !drop.id) return;
@@ -183,6 +204,7 @@ export class BetterTemplatesBuilder extends Base {
       .finally(() => { this.traitRequest = null; });
   }
   capture() {
+    if (this.automationLocked) return;
     for (const el of this.element.querySelectorAll("[data-path]")) {
       let value = el.type === "checkbox" ? el.checked : el.hasAttribute("data-duration-amount") ? el.valueAsNumber
         : el.dataset.numeric !== undefined || el.type === "number" ? Number(el.value) : el.value;
@@ -201,13 +223,17 @@ export class BetterTemplatesBuilder extends Base {
     const a = this.draft;
     const expDisabled = !a.expiration.enabled || a.expiration.currentTurnEnd;
     const disabled = value => value ? "disabled" : "";
+    const toggle = `<div class="sbt-row sbt-row-toggle">${check("enabled", a.enabled, sbsI18n("swade-better-templates.UI.Enableautomation_8e9e1f5050"))}</div>`;
+    const saveDisabled = disabled(this.automationLocked && a.enabled === this.savedEnabled);
     const modifiers = this.renderVariants("modifiers", "Modifiers");
-    const footer = `<footer class="sbt-builder-footer"><button type="button" data-action="place"><i class="fa-solid fa-location-crosshairs"></i> ${sbsI18n("swade-better-templates.UI.Placetemplate_6851e49d45")}</button><button type="button" data-action="save"><i class="fa-solid fa-floppy-disk"></i> ${sbsI18n("swade-better-templates.UI.Save_1509f561f2")}</button><button type="button" data-action="saveClose"><i class="fa-solid fa-check"></i> ${sbsI18n("swade-better-templates.UI.SaveClose_390dd9f696")}</button></footer>
+    const footer = `<footer class="sbt-builder-footer"><button type="button" data-action="place" ${disabled(this.automationLocked)}><i class="fa-solid fa-location-crosshairs"></i> ${sbsI18n("swade-better-templates.UI.Placetemplate_6851e49d45")}</button><button type="button" data-action="save" ${saveDisabled}><i class="fa-solid fa-floppy-disk"></i> ${sbsI18n("swade-better-templates.UI.Save_1509f561f2")}</button><button type="button" data-action="saveClose" ${saveDisabled}><i class="fa-solid fa-check"></i> ${sbsI18n("swade-better-templates.UI.SaveClose_390dd9f696")}</button></footer>
       <datalist id="${this.id}-traits"></datalist>`;
-    return `<section class="sbt-section">
+    return `${this.lockableAutomation ? toggle : ""}
+    <div class="sbt-builder-settings" ${this.automationLocked ? "inert" : ""}>
+    <section class="sbt-section">
       <div class="sbt-row sbt-row-actions"><a data-action="export"><i class="fa-solid fa-file-export"></i> ${sbsI18n("swade-better-templates.UI.Export_3664895579")}</a><a data-action="import"><i class="fa-solid fa-file-import"></i> ${sbsI18n("swade-better-templates.UI.Import_2cff9baabf")}</a></div>
       <div class="sbt-row sbt-row-actions"><a data-action="saveCompendium"><i class="fa-solid fa-bookmark"></i> ${sbsI18n("swade-better-templates.UI.SavetoTemplatesCompendium_430ab8ff18")}</a><a data-action="importCompendium"><i class="fa-solid fa-book-open"></i> ${sbsI18n("swade-better-templates.UI.ImportfromTemplatesCompendium_1a37d96cf9")}</a></div>
-      <div class="sbt-row sbt-row-toggle">${check("enabled", a.enabled, sbsI18n("swade-better-templates.UI.Enableautomation_8e9e1f5050"))}</div>
+      ${this.lockableAutomation ? "" : toggle}
       ${row("Label", input("label", a.label, sbsI18n("swade-better-templates.UI.text_982d9e3eb9"), sbsI18n("swade-better-templates.UI.placeholder_33cdf3a055", {p0: (E(this.item.name))})))}
       <div class="sbt-row">${check("placementRange.enabled", a.placementRange.enabled, sbsI18n("swade-better-templates.UI.Maxplacementrange_4231d07e58"))}${numberInput("placementRange.max", a.placementRange.max, disabled(!a.placementRange.enabled))}</div>
       <div class="sbt-row sbt-shape-row"><span class="sbt-row-label">${sbsI18n("swade-better-templates.UI.Shape_e0e492707f")}</span><div class="sbt-shape-options">${SHAPES.map(shape => `<label class="sbt-checkbox-label"><input type="checkbox" data-shape="${shape.key}" ${a.shapes.includes(shape.key) ? "checked" : ""}><span>${shape.label}</span></label>`).join("")}</div></div>
@@ -217,7 +243,7 @@ export class BetterTemplatesBuilder extends Base {
     ${this.renderAdvanced()}
     <fieldset class="sbt-section sbt-behaviors-section"><legend class="sbt-behaviors-legend">${sbsI18n("swade-better-templates.UI.RegionBehaviors_78b119e965")}</legend>${this.renderBehaviorList("behaviors")}</fieldset>
     ${this.renderVariants("raises", "Raised")}
-    ${modifiers}${footer}`;
+    ${modifiers}</div>${footer}`;
   }
   renderAdvanced() {
     const a = this.draft;
@@ -362,6 +388,7 @@ export class BetterTemplatesBuilder extends Base {
     return `<div class="sbt-field"><label>${E(f.label)}</label>${content}${f.hint ? `<p class="sbt-field-hint">${E(sbsI18n(f.hint))}</p>` : ""}</div>`;
   }
   async handleAction(name, _event, target) {
+    if (this.automationLocked && !["save", "saveClose"].includes(name)) return;
     this.capture();
     const path = target.closest("[data-behavior-path], [data-legacy-path]")?.dataset;
     const location = (path?.behaviorPath ?? path?.legacyPath)?.split(".");
@@ -488,9 +515,27 @@ export class BetterTemplatesBuilder extends Base {
     this.dirty = true; this.render();
   }
   async save() {
+    if (!this.item.isOwner) throw new Error(sbsI18n("swade-better-templates.UI.Younolongerhavepermissionto_d0262e154f"));
+    if (this.automationLocked) {
+      if (this.draft.enabled === this.savedEnabled) return;
+      const path = `flags.${MODULE_ID}.automation`;
+      const update = this.item.getFlag(MODULE_ID, "automation")
+        ? {[`${path}.enabled`]: false} : {[path]: {...readAutomation(this.item), enabled: false}};
+      await this.item.update(update);
+    } else {
+      await this.saveSettings();
+    }
+    this.draft = readAutomation(this.item);
+    this.savedEnabled = this.draft.enabled;
+    this.savedModifiers = clone(this.draft.modifiers);
+    this.savedRaises = clone(this.draft.raises);
+    this.dirty = false;
+    ui.notifications.info(sbsI18n("swade-better-templates.UI.Templateautomationsaved_416b915e66"));
+    this.render();
+  }
+  async saveSettings() {
     for (const editor of this.element.querySelectorAll("prose-mirror.active[data-path]")) editor.save();
     this.capture();
-    if (!this.item.isOwner) throw new Error(sbsI18n("swade-better-templates.UI.Younolongerhavepermissionto_d0262e154f"));
     const levels = this.draft.raises.map(raise => raise.level);
     if (levels.some(level => !Number.isSafeInteger(level) || level < 1) || new Set(levels).size !== levels.length) {
       throw new Error(sbsI18n("swade-better-templates.UI.Eachraiseneedsadifferentpositive_cfa342ad44"));
@@ -512,13 +557,7 @@ export class BetterTemplatesBuilder extends Base {
       if (path) update[path] = draft.shapes.includes(shape.key);
     }
     await this.item.update(update);
-    this.draft = readAutomation(this.item);
-    this.savedModifiers = clone(this.draft.modifiers);
-    this.savedRaises = clone(this.draft.raises);
-    await trustAutomation(this.draft);
-    this.dirty = false;
-    ui.notifications.info(sbsI18n("swade-better-templates.UI.Templateautomationsaved_416b915e66"));
-    this.render();
+    await trustAutomation(readAutomation(this.item));
   }
   validateBehaviorFields(draft) {
     for (const field of this.element.querySelectorAll("[data-formula]:enabled")) {

@@ -1,7 +1,8 @@
 /* UI and tracker adapted from PF2e Aztec's Template Wizard. */
 .sbt-builder .window-content { padding: 0; overflow: hidden; }
 .sbt-builder .sbt-tab { display: flex; overflow-y: auto; padding: 12px; gap: 12px; }
-.sbt-builder .sbt-tab > .sbt-section { flex: 0 0 auto; }
+.sbt-builder-settings { display: flex; flex-direction: column; gap: inherit; }
+.sbt-builder-settings[inert] { opacity: 0.45; }
 :is(.sbt-builder, .sbt-inline-behaviors) .sbt-field-input { display: flex; align-items: center; gap: 6px; }
 :is(.sbt-builder, .sbt-inline-behaviors) .sbt-field-input input { flex: 1; min-width: 0; }
 .sbt-formula-result { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }

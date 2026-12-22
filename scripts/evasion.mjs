@@ -1,7 +1,7 @@
 import {EFFECTS_ID, MODULE_ID, escapeHTML as E, normalizeName, splitList} from "./data.mjs";
 import {canUsePlacementCard} from "./chat-targets.mjs";
 import {numericFormula} from "./formulas.mjs";
-import {effectsAPI} from "./integrations.mjs";
+import {effectsAPI, playTemplateSound, soundAPI} from "./integrations.mjs";
 import {t} from "./i18n.mjs";
 import {targetMatches} from "./targets.mjs";
 
@@ -13,6 +13,7 @@ const saving = new Map();
 const menus = new WeakMap();
 const collapsedTargets = new Set();
 const resultQuery = `${MODULE_ID}.evasionResult`;
+const evasionSound = `modules/${MODULE_ID}/assets/evasion-whoosh.mp3`;
 
 export function evasionTargets(tokens, behaviors, placer) {
   const entries = behaviors.filter(behavior => behavior.enabled && behavior.type === "evasion");
@@ -42,8 +43,11 @@ export async function postPlacementEvasion({region, item, caster, placer, user, 
   }
   if (!targets.length) return;
   const api = effectsAPI();
-  const castFlags = canUsePlacementCard(source, user, item, caster) ? source.getFlag(EFFECTS_ID, "context")?.item : [];
-  const powerFlags = api?.getFlags(item) ?? splitList(item.getFlag(EFFECTS_ID, "tags"));
+  const usableCast = canUsePlacementCard(source, user, item, caster);
+  const castFlags = usableCast ? source.getFlag(EFFECTS_ID, "context")?.item : [];
+  const powerTrappings = region.getFlag(MODULE_ID, "managed")?.powerTrappings
+    ?? (usableCast && cast?.itemUuid === item.uuid && cast?.actorUuid === caster?.uuid ? cast.trappings?.power : undefined);
+  const powerFlags = api?.getFlags(item, undefined, {powerTrappings}) ?? splitList(item.getFlag(EFFECTS_ID, "tags"));
   const requests = await Promise.all(targets.map(async ({token, entry}) => {
     const {modifier, note, flags} = entry.system;
     const resolvedFlags = splitList(flags);
@@ -94,7 +98,7 @@ function playEvasionNotice() {
     overlay.remove();
   });
   document.body.append(overlay);
-  void foundry.audio.AudioHelper.play({src: `modules/${MODULE_ID}/assets/evasion-whoosh.mp3`, volume: 0.55}, false)
+  void playTemplateSound(evasionSound, {volume: 0.55})
     .catch(error => console.warn(`${MODULE_ID} | Evasion sound`, error));
 }
 
@@ -370,6 +374,7 @@ export function addImprovedDodge(actor, modifiers) {
 }
 
 export function registerEvasionHooks() {
+  Hooks.once("ready", () => soundAPI()?.preload?.([evasionSound]));
   CONFIG.queries[resultQuery] = saveResult;
   const markRoll = (actor, _trait, roll, modifiers, options) => {
     if (!options?.sbtEvasion || !roll.terms[0]) return;

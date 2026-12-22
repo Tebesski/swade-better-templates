@@ -13,6 +13,7 @@ import {hasCastOptions, resolveCastOptions, templateShapeData} from "./variants.
 import {eligiblePlacementTargets} from "./targets.mjs";
 import {postPlacementEvasion} from "./evasion.mjs";
 import {placementOpposition, postStandaloneOpposition} from "./opposition.mjs";
+import {applyCastFlagOverrides} from "./cast-trappings.mjs";
 
 const deleting = new Set(), initializing = new Set(), syncing = new Map();
 const initializationDone = new Map();
@@ -105,6 +106,11 @@ export async function applyRegionAutomation(region, item, userId = game.user.id,
     const scene = region.parent, user = game.users.get(userId);
     if (!user || !item.testUserPermission(user, "LIMITED")) return;
     const {token: placerToken, actor, activated} = placementSource(region, item, user);
+    const messageId = region.getFlag(MODULE_ID, "chatMessageId");
+    const message = game.messages.get(messageId);
+    const cast = canUsePlacementCard(message, user, item, actor) && message.getFlag("swade-better-powers", "powerCast");
+    const trappings = cast?.itemUuid === item.uuid && cast.actorUuid === actor?.uuid ? cast.trappings : undefined;
+    applyCastFlagOverrides(saved, trappings?.template);
     const automation = regionAutomation(saved, region, item, actor);
     if (automation.placementRange.enabled) {
       const max = numericFormula(automation.placementRange.max, actor, {min: 0});
@@ -134,6 +140,7 @@ export async function applyRegionAutomation(region, item, userId = game.user.id,
     const managed = {itemUuid: item.uuid, itemName: automation.label || item.name, ownerId: userId, placedAt, durationSeconds: seconds, expiresAt: seconds === null ? null : placedAt + seconds,
       combatExpiration: schedule, durationRounds: seconds === null ? null : Math.ceil(seconds / 6), hiddenFromPlayers: automation.advanced.hideFromPlayers, resolvedAutomation: automation, trackInTracker: !removeOnPlacement};
     managed.activatedPower = activated;
+    if (Array.isArray(trappings?.power)) managed.powerTrappings = trappings.power.filter(value => typeof value === "string");
     managed.powerTimerUuid = activated ? null : linkedPowerTimer(item, region);
     const powerTimer = managed.powerTimerUuid && foundry.utils.fromUuidSync(managed.powerTimerUuid);
     managed.powerMaintenance = Number(powerTimer?.getFlag("swade-better-powers", "maintenance") || 0);
@@ -150,7 +157,6 @@ export async function applyRegionAutomation(region, item, userId = game.user.id,
     const behaviors = buildBehaviorData(automation, {itemUuid: item.uuid, placerTokenUuid: placerToken?.uuid ?? "", ownerId: userId, actor});
     if (behaviors.length) await region.createEmbeddedDocuments("RegionBehavior", behaviors);
     await createAttachments(region, automation);
-    const messageId = region.getFlag(MODULE_ID, "chatMessageId");
     const inside = messageId || automation.selectTokensOnPlacement !== false
       || automation.behaviors.some(entry => entry.enabled && entry.triggers.includes("onPlace"))
       ? placementTokens(region) : [];

@@ -3,6 +3,13 @@ import {MODULE_ID, EFFECTS_ID, clone, escapeHTML as E, normalizeName, splitList}
 import {isBasicSwadePack} from "../../swade-better-setting/scripts/compendium-sources.mjs";
 
 export const effectsAPI = () => game.modules.get(EFFECTS_ID)?.active ? game.modules.get(EFFECTS_ID).api : null;
+export const soundAPI = () => game.modules?.get("swade-sound-engine")?.api;
+
+export function playTemplateSound(src, {volume, loop, signal} = {}) {
+  const cues = soundAPI();
+  return cues?.play ? cues.play(src, {volume, loop, signal})
+    : foundry.audio.AudioHelper.play({src, volume, loop}, false);
+}
 const BASIC_FLAGS = ["placer", "agility", "smarts", "spirit", "strength", "vigor", "wildcard", "extra", "attack", "damage", "trait", "skill", "power"].sort();
 export function flagCatalog() {
   const effects = effectsAPI();

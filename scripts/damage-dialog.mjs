@@ -26,7 +26,7 @@ export async function handleDamageDialog(data, {user: sender}) {
     // Better Effects stores deferred rules against the actual first term in a
     // WeakMap. Restore that registration after reconstructing the roll.
     api?.tagRoll?.(roll, roll.options[EFFECTS_ID]?.roll ?? [],
-      {actor, item, token, targetUuids: data.targetUuids, deferDamage: true, inlineDamage: true});
+      {actor, item, token, targetUuids: data.targetUuids, deferDamage: true, inlineDamage: true, powerTrappings: managed.powerTrappings});
   }
   const marker = foundry.utils.randomID();
   // SWADE's dialog rebuilds from terms without passing the original Roll.options.

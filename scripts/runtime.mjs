@@ -1,7 +1,7 @@
 import {t as sbsI18n} from "./i18n.mjs";
 import {canUsePlacementCard} from "./chat-targets.mjs";
 import {MODULE_ID, EFFECTS_ID, BEHAVIOR_TYPE, CATALOG, clone, escapeHTML as E, splitList, normalizeName, movementTypes, normalizeAutomation, TIME_UNITS} from "./data.mjs";
-import {effectsAPI, isPlacerActor, resolveEffects} from "./integrations.mjs";
+import {effectsAPI, isPlacerActor, playTemplateSound, resolveEffects} from "./integrations.mjs";
 import {behaviorEventMatches, combatantScene, combatIncludesScene} from "./turn-triggers.mjs";
 import {codeTrusted} from "./library.mjs";
 import {movementDestination} from "./geometry.mjs";
@@ -287,9 +287,15 @@ async function sendVisual(region, payload) {
 function playRegionSound(region, entry, actor) {
   const {path, volume, loop} = entry.system;
   if (!path) return;
-  return sendVisual(region, {kind: "sound", entryId: entry.id, path,
-    volume: numericFormula(volume, actor, {min: 0, max: 1, roundDown: false}), loop});
+  void sendVisual(region, {kind: "sound", entryId: entry.id, path,
+    volume: numericFormula(volume, actor, {min: 0, max: 1, roundDown: false}), loop})
+    .catch(error => console.warn(`${MODULE_ID} | Region sound`, error));
 }
+function powerTrappingFlags(item, powerTrappings) {
+  if (!powerTrappings) return [];
+  return (effectsAPI()?.getFlags(item, undefined, {powerTrappings}) ?? []).filter(flag => flag.startsWith("trapping-"));
+}
+
 function recipientFor(token, requested = sbsI18n("swade-better-templates.UI.owner_4c1029697e")) {
   if (requested === "gm") return game.user;
   return game.users.find(u => u.active && !u.isGM && token.actor.testUserPermission(u, "OWNER")) ?? game.user;
@@ -307,6 +313,7 @@ export async function executeBehavior(entry, context) {
   const [item, placer] = await Promise.all([model.itemUuid, placerUuid].map(uuid => uuid ? fromUuid(uuid).catch(() => null) : null));
   if (!region.parent.regions.has(region.id)) return;
   const sourceActor = region.getFlag(MODULE_ID, "managed")?.activatedPower ? placer?.actor ?? actor : item?.actor ?? placer?.actor ?? actor;
+  const powerTrappings = region.getFlag(MODULE_ID, "managed")?.powerTrappings;
   if (entry.type === "addEffect") return applyManagedEffects(region, token, entry, await effectData(entry), sourceActor);
   if (entry.type === "removeEffect") {
     const reference = s.effect, status = reference.startsWith("status:") ? reference.slice(7) : reference;
@@ -331,7 +338,8 @@ export async function executeBehavior(entry, context) {
     const api = effectsAPI();
     if (!api?.buildRollRequest || !api?.generateRollRequest) throw new Error(sbsI18n("swade-better-templates.UI.EnabletheupdatedSWADEBetterEffects_68f8caa701"));
     if (!s.request.trait) return;
-    const request = api.buildRollRequest({...s.request, tn: numericFormula(s.request.tn, sourceActor)});
+    const request = api.buildRollRequest({...s.request, tn: numericFormula(s.request.tn, sourceActor),
+      flags: splitList([...splitList(s.request.flags), ...powerTrappingFlags(item, powerTrappings)])});
     return api.generateRollRequest(request);
   }
   if (entry.type === "rollDice" || entry.type === "rollDamage") {
@@ -342,7 +350,7 @@ export async function executeBehavior(entry, context) {
     const expanded = expandTraitFormula(s.formula, sourceActor, {roll: true});
     const formula = /[/.]/.test(expanded) ? `floor(${expanded})` : expanded;
     const roll = new RollClass(formula, {...sourceActor.getRollData(), actor: actor.getRollData(), placer: sourceActor.getRollData(), item: item?.getRollData?.() ?? {}});
-    if (rollRestricted(sourceActor, null, {item, effectFlags: splitList(s.flags)}, entry.type === "rollDamage" ? "damage" : "dice")) return;
+    if (rollRestricted(sourceActor, null, {item, effectFlags: splitList(s.flags), powerTrappings}, entry.type === "rollDamage" ? "damage" : "dice")) return;
     const flags = {[MODULE_ID]: {regionUuid: region.uuid, targetTokenUuid: token.uuid, targetTokenUuids: targetUuids, behaviorId: entry.id}};
     const api = effectsAPI();
     const card = event.name === "onPlace" && game.messages.get(region.getFlag(MODULE_ID, "chatMessageId"));
@@ -358,7 +366,7 @@ export async function executeBehavior(entry, context) {
       roll.ap = numericFormula(s.ap, sourceActor, {min: 0});
       roll.isHeavyWeapon = s.isHeavyWeapon === true;
       api?.tagRoll(roll, splitList([AREA_EFFECT_FLAG, ...splitList(s.flags)]), {actor: sourceActor, item, token: placer, targetUuids,
-        deferDamage: inline, inlineDamage: inline});
+        deferDamage: inline, inlineDamage: inline, powerTrappings});
       const damageContext = roll.options[EFFECTS_ID];
       if (damageContext) {
         damageContext.targetUuids = targetUuids;
@@ -367,7 +375,9 @@ export async function executeBehavior(entry, context) {
       }
       flags.swade = {ap: roll.ap, targets: targets.map(target => ({name: target.name, uuid: target.uuid}))};
     }
-    else if (effectsAPI()) flags[EFFECTS_ID] = {context: {version: 1, hasRoll: true, rollType: "dice", roll: splitList(s.flags), actorUuid: sourceActor.uuid, tokenUuid: placer?.uuid ?? token.uuid, itemUuid: item?.uuid ?? null}};
+    else if (effectsAPI()) flags[EFFECTS_ID] = {context: {version: 1, hasRoll: true, rollType: "dice",
+      roll: splitList([...splitList(s.flags), ...powerTrappingFlags(item, powerTrappings)]),
+      actorUuid: sourceActor.uuid, tokenUuid: placer?.uuid ?? token.uuid, itemUuid: item?.uuid ?? null}};
     if (entry.type === "rollDamage") {
       return requestDamageDialog({regionUuid: region.uuid, actorUuid: sourceActor.uuid,
         itemUuid: item?.uuid, tokenUuid: (placer ?? token).uuid,
@@ -426,7 +436,9 @@ export async function handleInteractive(data, {user: sender}) {
   const placer = model.placerTokenUuid ? await fromUuid(model.placerTokenUuid).catch(() => null) : null;
   const sourceActor = region.getFlag(MODULE_ID, "managed")?.activatedPower ? placer?.actor ?? actor : item?.actor ?? placer?.actor ?? actor;
   const tn = numericFormula(s.tn, sourceActor, {min: 1});
-  const options = {suppressChat: !s.prompt, effectFlags: splitList(s.flags), additionalMods: [{label: region.name, value: numericFormula(s.modifier, sourceActor)}], flavour: `${region.name} · TN ${tn}`};
+  const powerTrappings = region.getFlag(MODULE_ID, "managed")?.powerTrappings;
+  const options = {suppressChat: !s.prompt, effectFlags: splitList([...splitList(s.flags), ...powerTrappingFlags(item, powerTrappings)]),
+    additionalMods: [{label: region.name, value: numericFormula(s.modifier, sourceActor)}], flavour: `${region.name} · TN ${tn}`};
   let roll = attr ? await actor.rollAttribute(attr, options) : skill ? await actor.rollSkill(skill.id, options) : await actor.makeUnskilledAttempt(options);
   if (!roll) return null;
   if (!s.prompt) { await roll.evaluate(); await roll.toMessage({speaker: ChatMessage.getSpeaker({actor, token}), flavor: E(`${trait} · ${region.name} · TN ${tn}`)}, {messageMode: messageMode(s.rollMode)}); }
@@ -439,6 +451,7 @@ function stopSounds(prefix = "") {
   for (const [key, playback] of sounds) {
     if (!key.startsWith(prefix)) continue;
     sounds.delete(key);
+    playback.controller.abort();
     if (playback.sound) stopping.push(playback.sound.stop());
   }
   return Promise.allSettled(stopping);
@@ -457,12 +470,13 @@ export async function handleVisual(data, {user: sender}) {
   if (data.kind === "sound" && data.path) {
     const key = `${data.regionUuid}:${data.entryId}`;
     const previous = sounds.get(key);
-    const playback = {};
+    const playback = {controller: new AbortController()};
     sounds.set(key, playback);
     try {
+      previous?.controller.abort();
       await previous?.sound?.stop();
       if (sounds.get(key) !== playback) return;
-      const sound = await foundry.audio.AudioHelper.play({src: data.path, volume: data.volume, loop: data.loop}, false);
+      const sound = await playTemplateSound(data.path, {volume: data.volume, loop: data.loop, signal: playback.controller.signal});
       if (sounds.get(key) !== playback) await sound?.stop();
       else if (data.loop) playback.sound = sound;
     } finally {
@@ -492,7 +506,7 @@ function rollRestricted(actor, trait, options, kind = sbsI18n("swade-better-temp
     }
     if (!data.rollFlags?.length) return false;
     flags ??= new Set(api?.makeRollContext?.(actor, options.item, options.effectFlags ?? [], {
-      kind, attribute, skill: isAttribute ? null : trait
+      kind, attribute, skill: isAttribute ? null : trait, powerTrappings: options.powerTrappings ?? options.sbpPowerTrappings
     }).roll ?? [kind, ...keys, ...(options.effectFlags ?? [])].map(traitKey));
     return data.rollFlags.some(flag => flags.has(api?.normalizeFlag(flag) ?? traitKey(flag)));
   });

@@ -1,6 +1,6 @@
 import {t as sbsI18n} from "./i18n.mjs";
 import {MODULE_ID, SUPPORTED_TYPES, SHAPES, shapeButtonLabel, itemTemplatePath, itemTemplateSelected, readAutomation, readCastAutomation, defaultAutomation, defaultBehavior, getRingTemplates} from "./data.mjs";
-import {renderLibraryBehaviors, openBuilder, syncBuilderShapes, syncBuilderModifiers} from "./builder.mjs";
+import {renderLibraryBehaviors, openBuilder, syncBuilderShapes, syncBuilderAutomation} from "./builder.mjs";
 import {TemplatesLibrary, chooseCompendiumTemplate, trustAutomation} from "./library.mjs";
 import {effectCatalog, traitCatalog, flagCatalog, pickEffect} from "./integrations.mjs";
 import {automationBehavior, buildBehaviorData, registerBehaviorModel, registerRuntimeHooks, dispatchRegionEvent, executeBehavior,
@@ -14,6 +14,7 @@ import {projectDamageChanges} from "./variants.mjs";
 import {castDamageModifiers, renderDamageAdjustments} from "./damage-chat.mjs";
 import {restorePowerTimerLink} from "./power-maintenance.mjs";
 import {chatTemplateItem, chatTemplateToken, registerRollTemplateSource} from "./chat-targets.mjs";
+import {castFlagFields} from "./cast-trappings.mjs";
 
 Hooks.once("init", () => {
   game.settings.register(MODULE_ID, "trustedCode", {scope: "world", config: false, type: Array, default: []});
@@ -23,7 +24,7 @@ Hooks.once("init", () => {
   game.modules.get(MODULE_ID).api = Object.freeze({openBuilder, renderLibraryBehaviors, openTemplates: () => new TemplatesLibrary().render({force: true}),
     readAutomation, readCastAutomation, defaultAutomation, defaultBehavior, buildBehaviorData, placeTemplate, getRingTemplates, castTemplateControls, getChatCastOptions, applyRegionAutomation,
     deleteManagedRegion, dispatchRegionEvent, sweepExpiration, effectCatalog, traitCatalog, flagCatalog, pickEffect, trustAutomation,
-    projectDamageChanges, castDamageModifiers, renderDamageAdjustments, getChatDamagePlan,
+    projectDamageChanges, castDamageModifiers, renderDamageAdjustments, getChatDamagePlan, castFlagFields,
     automationBehavior, executeBehavior, runtimeAutomation, coverAgainst, tokenCoverZones});
 });
 
@@ -116,7 +117,10 @@ Hooks.on("updateItem", (item, changes) => {
     return path && foundry.utils.getProperty(delta, path) !== undefined;
   });
   if (shapeChanged || foundry.utils.getProperty(delta, `flags.${MODULE_ID}.automation.shapes`)) syncBuilderShapes(item);
-  if (["modifiers", "raises"].some(field => Array.isArray(foundry.utils.getProperty(delta, `flags.${MODULE_ID}.automation.${field}`)))) syncBuilderModifiers(item);
+  const automation = foundry.utils.getProperty(delta, `flags.${MODULE_ID}.automation`);
+  if (automation?.enabled !== undefined || Array.isArray(automation?.modifiers) || Array.isArray(automation?.raises)) {
+    syncBuilderAutomation(item);
+  }
 });
 function addRingButtons(card, item) {
   if (!card || !item?.testUserPermission(game.user, "LIMITED") || card.querySelector(".sbt-ring-buttons")) return;
