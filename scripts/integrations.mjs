@@ -1,6 +1,17 @@
 import {t as sbsI18n, a as sbsI18nAttribute} from "./i18n.mjs";
 import {MODULE_ID, EFFECTS_ID, clone, escapeHTML as E, normalizeName, splitList} from "./data.mjs";
-import {isBasicSwadePack} from "../../swade-better-setting/scripts/compendium-sources.mjs";
+const setting = () => game.modules.get("swade-better-setting")?.api;
+const isBasicSwadePack = pack => setting()?.isBasicSwadePack?.(pack);
+
+async function eachPackIndex(fields, visit) {
+  const packs = [...game.packs].filter(p => p.documentName === "Item" && p.visible && !isBasicSwadePack(p));
+  const results = await (setting()?.readPackIndexes?.(packs, fields)
+    ?? Promise.allSettled(packs.map(pack => pack.getIndex({fields}))));
+  for (const [i, result] of results.entries()) {
+    if (result.status === "rejected") console.warn(`${MODULE_ID} | Could not index ${packs[i].collection}`, result.reason);
+    else visit(packs[i], result.value);
+  }
+}
 
 export const effectsAPI = () => game.modules.get(EFFECTS_ID)?.active ? game.modules.get(EFFECTS_ID).api : null;
 export const soundAPI = () => game.modules?.get("swade-sound-engine")?.api;
@@ -25,11 +36,9 @@ export async function traitCatalog() {
   };
   for (const actor of game.actors) for (const skill of actor.items.filter(i => i.type === "skill")) add(skill, sbsI18n("swade-better-templates.UI.Worldskills_423706a40d"));
   for (const skill of game.items.filter(i => i.type === "skill")) add(skill, sbsI18n("swade-better-templates.UI.Worldskills_423706a40d"));
-  const results = await Promise.allSettled([...game.packs].filter(p => p.documentName === "Item" && p.visible && !isBasicSwadePack(p)).map(async pack => {
-    const index = await pack.getIndex({fields: ["type", "system.swid"]});
+  await eachPackIndex(["type", "system.swid"], (pack, index) => {
     for (const skill of index.filter(i => i.type === "skill")) add({...skill, uuid: `Compendium.${pack.collection}.Item.${skill._id}`}, pack.title);
-  }));
-  for (const result of results) if (result.status === "rejected") console.warn(`${MODULE_ID} | Could not index a skill pack`, result.reason);
+  });
   return [...result.values()].sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name));
 }
 export async function effectCatalog() {
@@ -50,16 +59,15 @@ export async function effectCatalog() {
     }
     for (const item of actor.items) addItem(item, `${actor.name} · Item effects`);
   }
-  const results = await Promise.allSettled([...game.packs].filter(p => p.documentName === "Item" && p.visible && !isBasicSwadePack(p)).map(async pack => {
-    const index = await pack.getIndex({fields: ["type", "effects"]});
+  await eachPackIndex(["type", "effects"], (pack, index) => {
     for (const item of index) {
       const uuid = `Compendium.${pack.collection}.Item.${item._id}`;
-      if (item.type === `${EFFECTS_ID}.effect`) entries.push({value: uuid, name: item.name, img: item.img, group: pack.title});
-      else if (Array.isArray(item.effects)) for (const effect of item.effects) entries.push({value: `${uuid}.ActiveEffect.${effect._id}`, name: `${item.name} · ${effect.name}`, img: effect.img ?? item.img, group: pack.title});
+      if (item.type === `${EFFECTS_ID}.effect`) entries.push({source: pack.collection, value: uuid, name: item.name, img: item.img, group: pack.title});
+      else if (Array.isArray(item.effects)) for (const effect of item.effects) entries.push({source: pack.collection, value: `${uuid}.ActiveEffect.${effect._id}`, name: `${item.name} · ${effect.name}`, img: effect.img ?? item.img, group: pack.title});
     }
-  }));
-  for (const result of results) if (result.status === "rejected") console.warn(`${MODULE_ID} | Could not index an effects pack`, result.reason);
-  return [...new Map(entries.map(e => [e.value, e])).values()].sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name));
+  });
+  const preferred = setting()?.preferredBookRows?.(entries, "effect") ?? entries;
+  return [...new Map(preferred.map(e => [e.value, e])).values()].sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name));
 }
 export async function pickFromCatalog(title, entries, {multiple = false} = {}) {
   const content = `<div class="sbt-catalog"><input type="search" placeholder="${sbsI18nAttribute("swade-better-templates.UI.Search_7336265a04")}" aria-label="${sbsI18nAttribute("swade-better-templates.UI.Search_49c266baaa")}"><div class="sbt-catalog-list">${entries.map((entry, index) => `<label class="sbt-catalog-entry" data-search="${E(`${entry.name} ${entry.group}`.toLowerCase())}"><input type="${multiple ? "checkbox" : "radio"}" name="entry" value="${index}"><img src="${E(entry.img || "icons/svg/aura.svg")}" alt=""><span>${E(entry.name)}<small>${E(entry.group)}</small></span></label>`).join("") || `<p class="sbt-hint">${sbsI18n("swade-better-templates.UI.Noaccessibleentriesfound_7cc24183ff")}</p>`}</div></div>`;

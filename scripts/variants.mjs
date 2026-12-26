@@ -1,7 +1,10 @@
 import {t as sbsI18n, a as sbsI18nAttribute} from "./i18n.mjs";
-import {applyDamageAdjustment, damagePlan, damageState} from "../../swade-better-setting/scripts/damage-dice.mjs";
 import {CAST_CHANGES, SHAPES, TIME_UNITS, clone, defaultBehavior, escapeHTML as E, getPath, isPowerDurationChange, normalizeName, setPath, splitList, variantFields} from "./data.mjs";
 import {numericFormula} from "./formulas.mjs";
+
+// Resolve shared math after init. Forge doesn't serve sibling modules under a package's version directory.
+const localDice = import.meta.url.startsWith("file:") ? await import("../../swade-better-setting/scripts/damage-dice.mjs") : null;
+const dice = () => localDice ?? game.modules.get("swade-better-setting").api.damageDice;
 
 export function hasCastOptions(automation) {
   return automation.enabled && (automation.raises.length > 0 || automation.modifiers.some(hasModifierChanges));
@@ -50,6 +53,7 @@ export function projectCastTemplates(automation, selection) {
 }
 
 export function resolveCastOptions(automation, selection = {}, {item, actor = item?.actor} = {}) {
+  const {applyDamageAdjustment, damagePlan, damageState} = dice();
   const {raised, modifiers, choices} = castSelection(automation, selection);
   const {baseShape} = choices;
   const resolved = clone(automation);
@@ -174,6 +178,7 @@ export function projectCastDamage(automation, selection, formula, actor, powerCh
 }
 
 export function projectDamageChanges(changes, formula, actor) {
+  const {applyDamageAdjustment, damagePlan, damageState} = dice();
   const state = damageState(formula);
   for (const {change, source} of changes) {
     if (isDamageAdjustment(change)) applyDamageAdjustment(state, change, source, (value, max) => numericFormula(value, actor, {min: 0, max}));

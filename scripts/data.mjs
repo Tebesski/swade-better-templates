@@ -330,7 +330,7 @@ export function readCastAutomation(item) {
   const setting = globalThis.game?.modules?.get?.("swade-better-setting");
   const globals = setting?.active ? setting.api?.getGlobalModifiers?.(item, "templates", saved?.modifiers ?? []) ?? [] : [];
   const changes = globals.filter(row => row.options?.some(option => option.changes?.length) || row.changes?.length);
-  if (!changes.length) return readAutomation(item);
+  if (!changes.length) return normalizeAutomation(saved, item);
   // With only global modifiers, start with the native shapes and no default expiration.
   const base = saved && saved.enabled !== false ? saved : {expiration: {enabled: false}};
   return normalizeAutomation({...base, modifiers: [...(base.modifiers ?? []), ...changes]}, item);

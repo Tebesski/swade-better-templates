@@ -1,5 +1,4 @@
 import {t as sbsI18n} from "./i18n.mjs";
-import {isBasicSwadePack} from "../../swade-better-setting/scripts/compendium-sources.mjs";
 import {MODULE_ID, PACK_ID, clone, configuredBehaviors, readAutomation, variantLists, escapeHTML as E} from "./data.mjs";
 import {pickFromCatalog} from "./integrations.mjs";
 
@@ -82,11 +81,12 @@ export async function saveToCompendium(item) {
   return result;
 }
 export async function chooseCompendiumTemplate({enabledOnly = false, includeWorld = false, title} = {}) {
-  const packs = [...game.packs].filter(p => p.documentName === "Item" && p.visible && !isBasicSwadePack(p) && p.collection !== "world.better-setting-modifiers");
+  const setting = game.modules.get("swade-better-setting")?.api;
+  const packs = [...game.packs].filter(p => p.documentName === "Item" && p.visible && !setting?.isBasicSwadePack?.(p) && p.collection !== "world.better-setting-modifiers");
   const entries = includeWorld ? game.items.filter(item => item.visible && !item.getFlag(MODULE_ID, "scratch")
     && item.getFlag(MODULE_ID, "automation")?.enabled).map(item => ({value: item.uuid, name: item.name, img: item.img})) : [];
   const field = `flags.${MODULE_ID}.automation${enabledOnly ? ".enabled" : ""}`;
-  const results = await Promise.allSettled(packs.map(pack => pack.getIndex({fields: [field]})));
+  const results = await (setting?.readPackIndexes?.(packs, [field]) ?? Promise.allSettled(packs.map(pack => pack.getIndex({fields: [field]}))));
   for (const [i, pack] of packs.entries()) {
     const result = results[i];
     if (result.status === "rejected") {
@@ -96,10 +96,10 @@ export async function chooseCompendiumTemplate({enabledOnly = false, includeWorl
     const index = result.value;
     for (const item of index) {
       const automation = item.flags?.[MODULE_ID]?.automation;
-      if (automation && (!enabledOnly || automation.enabled)) entries.push({value: pack.getUuid(item._id), name: item.name, img: item.img, group: pack.title});
+      if (automation && (!enabledOnly || automation.enabled)) entries.push({source: pack.collection, type: item.type, value: pack.getUuid(item._id), name: item.name, img: item.img, group: pack.title});
     }
   }
-  const selected = await pickFromCatalog(title ?? sbsI18n("swade-better-templates.UI.ImportfromTemplatesCompendium_1a37d96cf9"), entries);
+  const selected = await pickFromCatalog(title ?? sbsI18n("swade-better-templates.UI.ImportfromTemplatesCompendium_1a37d96cf9"), setting?.preferredBookRows?.(entries, "template") ?? entries);
   return selected ? fromUuid(selected.value) : null;
 }
 const libraryActions = {
