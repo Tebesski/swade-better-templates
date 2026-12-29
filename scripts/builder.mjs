@@ -4,6 +4,7 @@ import {editAegis, editSceneObject, effectPreview, effectsAPI, pickEffect, pickT
 import {expandTraitFormula, formulaResult, numericFormula} from "./formulas.mjs";
 import {saveToCompendium, chooseCompendiumTemplate, trustAutomation} from "./library.mjs";
 import {sourceToken} from "./region-handler.mjs";
+import {editDamageFlags, templateDamageFlags} from "./damage-types.mjs";
 
 const Base = foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2);
 const opened = new Map();
@@ -160,7 +161,12 @@ export class BetterTemplatesBuilder extends Base {
         const data = JSON.parse(event.dataTransfer.getData("text/plain"));
         if (!data.uuid) return;
         const doc = await fromUuid(data.uuid);
-        target.value = target.dataset.kind === "trait" ? doc.name : target.dataset.kind === "flags" ? effectsAPI()?.getFlags(doc)?.join(", ") ?? doc.name : data.uuid;
+        if (target.dataset.kind === "flags") {
+          const flags = effectsAPI()?.getFlags(doc) ?? [];
+          const add = doc.documentName === "JournalEntry" && flags.some(flag => flag.startsWith("damage-"));
+          const previous = add ? target.value.split(",").map(value => value.trim()).filter(Boolean) : [];
+          target.value = [...new Set([...previous, ...flags])].join(", ") || doc.name;
+        } else target.value = target.dataset.kind === "trait" ? doc.name : data.uuid;
         this.capture(); this.dirty = true;
         if (target.matches("[data-effect-reference]")) this.refreshEffectPreview(target);
         if (this.isLibraryEditor) this.persistChanges();
@@ -206,6 +212,14 @@ export class BetterTemplatesBuilder extends Base {
   capture() {
     if (this.automationLocked) return;
     for (const el of this.element.querySelectorAll("[data-path]")) {
+      if (el.hasAttribute("data-damage-flags")) {
+        const system = getPath(this.draft, el.dataset.path.slice(0, -6));
+        if (el.value !== templateDamageFlags(system, effectsAPI()).join(", ")) {
+          editDamageFlags(system, el.value, effectsAPI());
+          el.value = templateDamageFlags(system, effectsAPI()).join(", ");
+        }
+        continue;
+      }
       let value = el.type === "checkbox" ? el.checked : el.hasAttribute("data-duration-amount") ? el.valueAsNumber
         : el.dataset.numeric !== undefined || el.type === "number" ? Number(el.value) : el.value;
       if (el.dataset.formula !== undefined && value.trim() && Number.isFinite(Number(value))) value = Number(value);
@@ -348,6 +362,8 @@ export class BetterTemplatesBuilder extends Base {
   }
   renderField(field, value, prefix, entry = null) {
     const path = `${prefix}.${field.key}`, f = field;
+    const damageFlags = entry?.type === "rollDamage" && field.key === "flags" && effectsAPI()?.inferredDamageFlags;
+    if (damageFlags) value = templateDamageFlags(entry.system, effectsAPI()).join(", ");
     let content;
     if (f.type === "checkbox") return `<div class="sbt-row">${check(path, value, E(f.label))}</div>`;
     if (["select", sbsI18n("swade-better-templates.UI.rollMode_4cbf9eec52")].includes(f.type)) content = `<select data-path="${path}" ${f.numeric ? "data-numeric" : ""}>${options(f.options ?? [["publicroll", sbsI18n("swade-better-templates.UI.Public_591935b15b")], ["gmroll", "GM roll"], ["blindroll", sbsI18n("swade-better-templates.UI.BlindGMroll_e98001cf76")], ["selfroll", sbsI18n("swade-better-templates.UI.Self_85bc0f9585")]], value)}</select>`;
@@ -378,17 +394,21 @@ export class BetterTemplatesBuilder extends Base {
         <span>${value.trait ? E(`${value.name || value.trait} · TN ${value.tn}`) : sbsI18n("swade-better-templates.UI.Norequestconfigured_ee7c35d5ea")}</span></div>`;
     } else {
       const kind = ["uuid", "trait", "flags"].includes(f.type) ? f.type : "";
-      const attrs = `${kind ? `data-kind="${kind}"` : ""} ${kind === "trait" ? `list="${this.id}-traits"` : kind === "flags" ? 'autocomplete="off"' : ""}`;
+      const attrs = `${damageFlags ? "data-damage-flags" : ""} ${kind ? `data-kind="${kind}"` : ""} ${kind === "trait" ? `list="${this.id}-traits"` : kind === "flags" ? 'autocomplete="off"' : ""}`;
       const effectReference = entry && [sbsI18n("swade-better-templates.UI.addEffect_48fe869136"), sbsI18n("swade-better-templates.UI.removeEffect_85ddab60cc")].includes(entry.type) && [sbsI18n("swade-better-templates.UI.effectUuid_7370e4889b"), "effect"].includes(f.key);
       const editor = f.type === "number" ? numberInput(path, value, `${attrs} ${f.fractional ? "data-fractional" : ""} ${f.placeholder ? `data-formula-optional placeholder="${E(f.placeholder)}" aria-label="${E(f.label)}"` : f.optional ? sbsI18n("swade-better-templates.UI.dataformulaoptionalplaceholderKeepcurrent_343c18950f") : ""}`)
         : f.key === "formula" || f.dice ? formulaInput(path, value, entry?.type === "addDamageDice" ? `${attrs} aria-label="Damage formula to add" placeholder="${entry.system.legacyCount === undefined ? 'e.g. 1d6+1d6x' : sbsI18n("swade-better-templates.UI.Keeppreviousdicecount_ded3bd2b9d")}"` : attrs)
         : input(path, value, f.type === "color" ? "color" : "text", `${attrs} ${effectReference ? "data-effect-reference" : ""}`);
       content = `<div class="sbt-field-input">${effectReference ? `<img class="sbt-effect-preview" alt="" hidden>` : ""}${editor}${f.type === "audio" ? action("file", "fa-folder-open", sbsI18n("swade-better-templates.UI.Browsesound_3012b3fb73"), sbsI18n("swade-better-templates.UI.datafield_a8f291e058", {p0: (f.key)})) : ""}${kind === "trait" && entry ? action("pickTrait", "fa-list", sbsI18n("swade-better-templates.UI.Browseattributesandskills_fb246b13d7"), sbsI18n("swade-better-templates.UI.datafield_a8f291e058", {p0: (f.key)})) : ""}${entry && [sbsI18n("swade-better-templates.UI.addEffect_48fe869136"), sbsI18n("swade-better-templates.UI.removeEffect_85ddab60cc")].includes(entry.type) && [sbsI18n("swade-better-templates.UI.effectUuid_7370e4889b"), "effect"].includes(f.key) ? `<button type="button" data-action="pickEffect" title="${sbsI18nAttribute("swade-better-templates.UI.BrowseSWADEandBetterEffects_2c82339527")}"><i class="fa-solid fa-list"></i> ${sbsI18n("swade-better-templates.UI.Browseeffects_109de40dc0")}</button>` : ""}</div>`;
     }
+    if (entry?.type === "rollDamage" && f.key === "flags" && effectsAPI()?.pickDamageType) {
+      content += `<button type="button" data-action="pickDamageType"><i class="fa-solid fa-droplet"></i> ${E(game.i18n.localize("SBE.DamageTypes.Pick"))}</button>`;
+    }
     return `<div class="sbt-field"><label>${E(f.label)}</label>${content}${f.hint ? `<p class="sbt-field-hint">${E(sbsI18n(f.hint))}</p>` : ""}</div>`;
   }
   async handleAction(name, _event, target) {
     if (this.automationLocked && !["save", "saveClose"].includes(name)) return;
+    if (name === "pickDamageType") return effectsAPI()?.pickDamageType(target.closest(".sbt-field").querySelector("input"));
     this.capture();
     const path = target.closest("[data-behavior-path], [data-legacy-path]")?.dataset;
     const location = (path?.behaviorPath ?? path?.legacyPath)?.split(".");

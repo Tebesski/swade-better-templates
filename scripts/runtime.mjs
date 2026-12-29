@@ -4,6 +4,7 @@ import {MODULE_ID, EFFECTS_ID, BEHAVIOR_TYPE, CATALOG, clone, escapeHTML as E, s
 import {effectsAPI, isPlacerActor, playTemplateSound, resolveEffects} from "./integrations.mjs";
 import {behaviorEventMatches, combatantScene, combatIncludesScene} from "./turn-triggers.mjs";
 import {codeTrusted} from "./library.mjs";
+import {templateDamageFlags} from "./damage-types.mjs";
 import {movementDestination} from "./geometry.mjs";
 import {expandTraitFormula, numericFormula, traitKey} from "./formulas.mjs";
 import {applyCastDamageOptions, registerDamageChat} from "./damage-chat.mjs";
@@ -350,7 +351,8 @@ export async function executeBehavior(entry, context) {
     const expanded = expandTraitFormula(s.formula, sourceActor, {roll: true});
     const formula = /[/.]/.test(expanded) ? `floor(${expanded})` : expanded;
     const roll = new RollClass(formula, {...sourceActor.getRollData(), actor: actor.getRollData(), placer: sourceActor.getRollData(), item: item?.getRollData?.() ?? {}});
-    if (rollRestricted(sourceActor, null, {item, effectFlags: splitList(s.flags), powerTrappings}, entry.type === "rollDamage" ? "damage" : "dice")) return;
+    const rollFlags = entry.type === "rollDamage" ? templateDamageFlags(s, effectsAPI(), item?.flags?.[EFFECTS_ID]?.excludedTags) : splitList(s.flags);
+    if (rollRestricted(sourceActor, null, {item, effectFlags: rollFlags, powerTrappings, excludedDamageTypes: splitList(s.excludedDamageTypes)}, entry.type === "rollDamage" ? "damage" : "dice")) return;
     const flags = {[MODULE_ID]: {regionUuid: region.uuid, targetTokenUuid: token.uuid, targetTokenUuids: targetUuids, behaviorId: entry.id}};
     const api = effectsAPI();
     const card = event.name === "onPlace" && game.messages.get(region.getFlag(MODULE_ID, "chatMessageId"));
@@ -365,8 +367,8 @@ export async function executeBehavior(entry, context) {
       if (entry.damageAdjustments?.length) flags[MODULE_ID].damageAdjustments = entry.damageAdjustments;
       roll.ap = numericFormula(s.ap, sourceActor, {min: 0});
       roll.isHeavyWeapon = s.isHeavyWeapon === true;
-      api?.tagRoll(roll, splitList([AREA_EFFECT_FLAG, ...splitList(s.flags)]), {actor: sourceActor, item, token: placer, targetUuids,
-        deferDamage: inline, inlineDamage: inline, powerTrappings});
+      api?.tagRoll(roll, [AREA_EFFECT_FLAG, ...rollFlags], {actor: sourceActor, item, token: placer, targetUuids,
+        deferDamage: inline, inlineDamage: inline, powerTrappings, excludedDamageTypes: splitList(s.excludedDamageTypes)});
       const damageContext = roll.options[EFFECTS_ID];
       if (damageContext) {
         damageContext.targetUuids = targetUuids;
@@ -381,7 +383,7 @@ export async function executeBehavior(entry, context) {
     if (entry.type === "rollDamage") {
       return requestDamageDialog({regionUuid: region.uuid, actorUuid: sourceActor.uuid,
         itemUuid: item?.uuid, tokenUuid: (placer ?? token).uuid,
-        targetUuids, roll: roll.toJSON(), flags, messageMode: messageMode(s.rollMode),
+        targetUuids, roll: roll.toJSON(), flags, excludedDamageTypes: splitList(s.excludedDamageTypes), messageMode: messageMode(s.rollMode),
         flavor: E(s.flavor || `${region.name} → ${targets.map(target => target.name).join(", ")}`),
         title: `${region.name} ${game.i18n.localize("SWADE.Dmg")}`,
         inlineMessageId: inline ? card.id : null,
@@ -506,7 +508,8 @@ function rollRestricted(actor, trait, options, kind = sbsI18n("swade-better-temp
     }
     if (!data.rollFlags?.length) return false;
     flags ??= new Set(api?.makeRollContext?.(actor, options.item, options.effectFlags ?? [], {
-      kind, attribute, skill: isAttribute ? null : trait, powerTrappings: options.powerTrappings ?? options.sbpPowerTrappings
+      kind, attribute, skill: isAttribute ? null : trait, powerTrappings: options.powerTrappings ?? options.sbpPowerTrappings,
+      excludedDamageTypes: options.excludedDamageTypes
     }).roll ?? [kind, ...keys, ...(options.effectFlags ?? [])].map(traitKey));
     return data.rollFlags.some(flag => flags.has(api?.normalizeFlag(flag) ?? traitKey(flag)));
   });

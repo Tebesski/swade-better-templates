@@ -34,13 +34,16 @@ function* flagFields(automation) {
 export function castFlagFields(item) {
   const automation = readCastAutomation(item);
   return automation.enabled ? Array.from(flagFields(automation), ({key, name, source, property}) => ({
-    key, name, value: splitList(source[property]).join(", ")
+    key, name, value: splitList(source[property]).filter(flag => !flag.startsWith("damage-")).join(", ")
   })) : [];
 }
 
 export function applyCastFlagOverrides(automation, overrides) {
   if (!overrides || typeof overrides !== "object") return;
   for (const {key, source, property} of flagFields(automation)) {
-    if (Object.hasOwn(overrides, key) && typeof overrides[key] === "string") source[property] = overrides[key];
+    if (Object.hasOwn(overrides, key) && typeof overrides[key] === "string") {
+      const fixedTypes = splitList(source[property]).filter(flag => flag.startsWith("damage-"));
+      source[property] = splitList([...splitList(overrides[key]), ...fixedTypes]).join(", ");
+    }
   }
 }

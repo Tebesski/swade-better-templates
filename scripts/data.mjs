@@ -135,6 +135,7 @@ export function defaultBehavior(type) {
   const def = CAST_CATALOG.find(d => d.type === type);
   if (!def) throw new Error(sbsI18n("swade-better-templates.UI.Unknownbehavior_5640e8ab84", {p0: (type)}));
   const entry = {id: id(), type, enabled: true, collapsed: false, label: "", triggers: [[sbsI18n("swade-better-templates.UI.addEffect_48fe869136"), "restrict", "addCover"].includes(type) ? sbsI18n("swade-better-templates.UI.whileWithin_4b53ad3c98") : sbsI18n("swade-better-templates.UI.tokenEnter_e1e10c616f")], turnEndSource: "affected", turnStartSource: "affected", target: "all", requiredFlags: "", excludedFlags: "", system: Object.fromEntries(def.fields.map(f => [f.key, clone(f.default)]))};
+  if (type === "rollDamage") entry.system.excludedDamageTypes = "";
   if (def.placementOnly) entry.triggers = ["onPlace"];
   return entry;
 }
