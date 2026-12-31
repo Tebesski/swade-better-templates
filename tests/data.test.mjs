@@ -17,12 +17,15 @@ test("plain dice and validation formulas do not read actor skills", () => {
   assert.equal(expandTraitFormula("@spirit/2", actor, {validate: true}), "4/2");
 });
 
-test("request penalties survive normalization and template export", () => {
+test("signed request modifiers and legacy penalties survive template export", () => {
   const behavior = defaultBehavior("requestRoll");
   assert.equal(behavior.system.request.penalty, 0);
   Object.assign(behavior.system.request, {trait: "Spirit", penalty: -2, description: "Resist fear"});
-  const restored = importAutomation(exportAutomation({...defaultAutomation(), behaviors: [behavior]}));
+  const bonus = defaultBehavior("requestRoll");
+  Object.assign(bonus.system.request, {trait: "Notice", modifier: 2});
+  const restored = importAutomation(exportAutomation({...defaultAutomation(), behaviors: [behavior, bonus]}));
   assert.equal(restored.behaviors[0].system.request.penalty, -2);
+  assert.equal(restored.behaviors[1].system.request.modifier, 2);
   assert.equal(restored.behaviors[0].system.request.description, "Resist fear");
 });
 
